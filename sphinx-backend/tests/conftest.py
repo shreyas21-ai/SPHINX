@@ -10,10 +10,27 @@ from app.models.user import User
 from flask_jwt_extended import create_access_token
 
 
+def _drop_all_tables_raw():
+    try:
+        db.session.execute(db.text('SET FOREIGN_KEY_CHECKS = 0;'))
+        tables = [
+            'patient_notification_reads', 'emergency_access_grants', 'search_index', 'search_indexes',
+            'billing_statements', 'billing_records', 'audit_logs', 'appointments', 'medical_records',
+            'login_activities', 'anomaly_alerts', 'notifications', 'patients', 'users', 'roles'
+        ]
+        for t in tables:
+            db.session.execute(db.text(f'DROP TABLE IF EXISTS `{t}`;'))
+        db.session.execute(db.text('SET FOREIGN_KEY_CHECKS = 1;'))
+        db.session.commit()
+    except Exception:
+        pass
+
+
 @pytest.fixture(scope='module')
 def app():
     _app = create_app('testing')
     with _app.app_context():
+        _drop_all_tables_raw()
         db.create_all()
         # Seed roles
         for r_name in Role.ROLES_LIST:
@@ -22,13 +39,7 @@ def app():
         db.session.commit()
         yield _app
         db.session.remove()
-        try:
-            db.session.execute(db.text('SET FOREIGN_KEY_CHECKS = 0;'))
-            db.drop_all()
-            db.session.execute(db.text('SET FOREIGN_KEY_CHECKS = 1;'))
-            db.session.commit()
-        except Exception:
-            db.drop_all()
+        _drop_all_tables_raw()
 
 
 @pytest.fixture(scope='module')
@@ -36,43 +47,39 @@ def client(app):
     return app.test_client()
 
 
+def _get_or_create_user(email, first_name, last_name, role_name, password):
+    u = User.query.filter_by(email=email).first()
+    if not u:
+        role = Role.query.filter_by(name=role_name).first()
+        u = User(email=email, first_name=first_name, last_name=last_name, role_id=role.id, is_active=True)
+        u.set_password(password)
+        db.session.add(u)
+        db.session.commit()
+    return u
+
+
 @pytest.fixture(scope='module')
 def admin_user(app):
     with app.app_context():
-        role = Role.query.filter_by(name=Role.ADMIN).first()
-        u = User(email='testadmin@sphinx.com', first_name='Test', last_name='Admin', role_id=role.id)
-        u.set_password('AdminPass123!')
-        db.session.add(u)
-        db.session.commit()
-        user_id = u.id
+        u = _get_or_create_user('testadmin@sphinx.com', 'Test', 'Admin', Role.ADMIN, 'AdminPass123!')
+        uid = u.id
     with app.app_context():
-        return User.query.get(user_id)
+        return db.session.get(User, uid)
+
+
+@pytest.fixture(scope='module')
+def admin_token(app, admin_user):
+    with app.app_context():
+        return create_access_token(identity=str(admin_user.id))
 
 
 @pytest.fixture(scope='module')
 def doctor_user(app):
     with app.app_context():
-        role = Role.query.filter_by(name=Role.DOCTOR).first()
-        u = User(email='testdoctor@sphinx.com', first_name='Test', last_name='Doctor', role_id=role.id)
-        u.set_password('DoctorPass123!')
-        db.session.add(u)
-        db.session.commit()
-        user_id = u.id
+        u = _get_or_create_user('testdoctor@sphinx.com', 'Test', 'Doctor', Role.DOCTOR, 'DoctorPass123!')
+        uid = u.id
     with app.app_context():
-        return User.query.get(user_id)
-
-
-@pytest.fixture(scope='module')
-def nurse_user(app):
-    with app.app_context():
-        role = Role.query.filter_by(name=Role.NURSE).first()
-        u = User(email='testnurse@sphinx.com', first_name='Test', last_name='Nurse', role_id=role.id)
-        u.set_password('NursePass123!')
-        db.session.add(u)
-        db.session.commit()
-        user_id = u.id
-    with app.app_context():
-        return User.query.get(user_id)
+        return db.session.get(User, uid)
 
 
 @pytest.fixture(scope='module')
@@ -82,6 +89,75 @@ def doctor_token(app, doctor_user):
 
 
 @pytest.fixture(scope='module')
+def nurse_user(app):
+    with app.app_context():
+        u = _get_or_create_user('testnurse@sphinx.com', 'Test', 'Nurse', Role.NURSE, 'NursePass123!')
+        uid = u.id
+    with app.app_context():
+        return db.session.get(User, uid)
+
+
+@pytest.fixture(scope='module')
 def nurse_token(app, nurse_user):
     with app.app_context():
         return create_access_token(identity=str(nurse_user.id))
+
+
+@pytest.fixture(scope='module')
+def receptionist_user(app):
+    with app.app_context():
+        u = _get_or_create_user('testreceptionist@sphinx.com', 'Test', 'Receptionist', Role.RECEPTIONIST, 'RecepPass123!')
+        uid = u.id
+    with app.app_context():
+        return db.session.get(User, uid)
+
+
+@pytest.fixture(scope='module')
+def receptionist_token(app, receptionist_user):
+    with app.app_context():
+        return create_access_token(identity=str(receptionist_user.id))
+
+
+@pytest.fixture(scope='module')
+def patient_user(app):
+    with app.app_context():
+        u = _get_or_create_user('testpatient@sphinx.com', 'Test', 'Patient', Role.PATIENT, 'PatientPass123!')
+        uid = u.id
+    with app.app_context():
+        return db.session.get(User, uid)
+
+
+@pytest.fixture(scope='module')
+def patient_token(app, patient_user):
+    with app.app_context():
+        return create_access_token(identity=str(patient_user.id))
+
+
+@pytest.fixture(scope='module')
+def insurance_officer_user(app):
+    with app.app_context():
+        u = _get_or_create_user('testinsurance@sphinx.com', 'Test', 'Insurance', Role.INSURANCE_OFFICER, 'InsurancePass123!')
+        uid = u.id
+    with app.app_context():
+        return db.session.get(User, uid)
+
+
+@pytest.fixture(scope='module')
+def insurance_officer_token(app, insurance_officer_user):
+    with app.app_context():
+        return create_access_token(identity=str(insurance_officer_user.id))
+
+
+@pytest.fixture(scope='module')
+def researcher_user(app):
+    with app.app_context():
+        u = _get_or_create_user('testresearcher@sphinx.com', 'Test', 'Researcher', Role.RESEARCHER, 'ResearcherPass123!')
+        uid = u.id
+    with app.app_context():
+        return db.session.get(User, uid)
+
+
+@pytest.fixture(scope='module')
+def researcher_token(app, researcher_user):
+    with app.app_context():
+        return create_access_token(identity=str(researcher_user.id))

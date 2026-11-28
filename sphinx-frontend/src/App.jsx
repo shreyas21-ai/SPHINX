@@ -1,13 +1,16 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ThemeContextProvider } from './contexts/ThemeContext';
-import { AuthProvider } from './contexts/AuthContext';
-import { PurposeProvider } from './contexts/PurposeContext';
+import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { MainLayout } from './layouts/MainLayout';
 import { AuthLayout } from './layouts/AuthLayout';
 
 import { LoginPage } from './pages/LoginPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { RegisterPatientPage } from './pages/RegisterPatientPage';
+import { PatientPortalLandingPage } from './pages/PatientPortalLandingPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { SecureSearchPage } from './pages/SecureSearchPage';
 import { PatientsPage } from './pages/PatientsPage';
@@ -17,43 +20,89 @@ import { AppointmentsPage } from './pages/AppointmentsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { UserManagementPage } from './pages/UserManagementPage';
 import { ProfilePage } from './pages/ProfilePage';
+import { PatientAccountPage } from './pages/PatientAccountPage';
+import { PatientRecordsPage } from './pages/PatientRecordsPage';
+import { PatientAppointmentsPage } from './pages/PatientAppointmentsPage';
+import { PatientNotificationsPage } from './pages/PatientNotificationsPage';
 import { BillingPage } from './pages/BillingPage';
 import { NotFoundPage } from './pages/ErrorPages';
+
+// Dynamic role-aware landing redirect
+const RootRedirect = () => {
+  const { role } = useAuth();
+  if (role === 'PATIENT') {
+    return <Navigate to="/patient-portal" replace />;
+  }
+  return <Navigate to="/dashboard" replace />;
+};
+
+// Safe profile route ensuring Patients reach their account page and staff reach their profile
+const ProfileRoute = () => {
+  const { role } = useAuth();
+  if (role === 'PATIENT') {
+    return <Navigate to="/patient-portal/account" replace />;
+  }
+  return <ProfilePage />;
+};
 
 export const App = () => {
   return (
     <ThemeContextProvider>
       <AuthProvider>
-        <PurposeProvider>
-          <BrowserRouter>
-            <Routes>
+        <BrowserRouter>
+          <Routes>
               {/* Public Auth Routes */}
               <Route element={<AuthLayout />}>
                 <Route path="/login" element={<LoginPage />} />
+                <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                <Route path="/reset-password" element={<ResetPasswordPage />} />
+                <Route path="/register-patient" element={<RegisterPatientPage />} />
               </Route>
 
-              {/* Protected System Application Routes */}
+              {/* General Root Entrypoint for Authenticated Users */}
+              <Route element={<ProtectedRoute />}>
+                <Route path="/" element={<RootRedirect />} />
+              </Route>
+
+              {/* Patient Portal (Role PATIENT only — isolated from staff routes) */}
+              <Route element={<ProtectedRoute allowedRoles={['PATIENT']} />}>
+                <Route element={<MainLayout />}>
+                  <Route path="/patient-portal" element={<PatientPortalLandingPage />} />
+                  <Route path="/patient-portal/records" element={<PatientRecordsPage />} />
+                  <Route path="/patient-portal/appointments" element={<PatientAppointmentsPage />} />
+                  <Route path="/patient-portal/notifications" element={<PatientNotificationsPage />} />
+                  <Route path="/patient-portal/account" element={<PatientAccountPage />} />
+                  <Route path="/patient-profile" element={<Navigate to="/patient-portal/account" replace />} />
+                </Route>
+              </Route>
+
+              {/* Shared Authenticated Account / Profile Routing */}
               <Route element={<ProtectedRoute />}>
                 <Route element={<MainLayout />}>
-                  <Route path="/" element={<Navigate to="/dashboard" replace />} />
+                  <Route path="/profile" element={<ProfileRoute />} />
+                </Route>
+              </Route>
+
+              {/* Protected Staff Application Routes (4 clinical & administrative staff roles) */}
+              <Route element={<ProtectedRoute allowedRoles={['ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST']} />}>
+                <Route element={<MainLayout />}>
                   <Route path="/dashboard" element={<DashboardPage />} />
                   <Route path="/patients" element={<PatientsPage />} />
                   <Route path="/patients/:id" element={<PatientDetailPage />} />
                   <Route path="/appointments" element={<AppointmentsPage />} />
-                  <Route path="/profile" element={<ProfilePage />} />
 
                   {/* Cryptographic Search (Doctor & Nurse only) */}
                   <Route element={<ProtectedRoute allowedRoles={['DOCTOR', 'NURSE']} />}>
                     <Route path="/search" element={<SecureSearchPage />} />
                   </Route>
 
-                  {/* Medical Records (Doctor, Nurse, Insurance Officer) */}
-                  <Route element={<ProtectedRoute allowedRoles={['DOCTOR', 'NURSE', 'INSURANCE_OFFICER']} />}>
+                  {/* Medical Records (Doctor & Nurse) */}
+                  <Route element={<ProtectedRoute allowedRoles={['DOCTOR', 'NURSE']} />}>
                     <Route path="/medical-records" element={<MedicalRecordsPage />} />
                   </Route>
 
-                  {/* Insurance Officer Only Billing & Claims Workflow */}
-                  <Route element={<ProtectedRoute allowedRoles={['INSURANCE_OFFICER']} />}>
+                  {/* Receptionist Integrated Insurance & Billing Workflow */}
+                  <Route element={<ProtectedRoute allowedRoles={['RECEPTIONIST']} />}>
                     <Route path="/billing" element={<BillingPage />} />
                   </Route>
 
@@ -69,7 +118,6 @@ export const App = () => {
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </BrowserRouter>
-        </PurposeProvider>
       </AuthProvider>
     </ThemeContextProvider>
   );

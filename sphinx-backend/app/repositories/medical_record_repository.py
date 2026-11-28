@@ -6,7 +6,7 @@ from app.models.medical_record import MedicalRecord
 class MedicalRecordRepository:
     @staticmethod
     def get_by_id(record_id: int) -> Optional[MedicalRecord]:
-        return MedicalRecord.query.get(record_id)
+        return db.session.get(MedicalRecord, record_id)
 
     @staticmethod
     def get_by_public_id(public_id: str) -> Optional[MedicalRecord]:

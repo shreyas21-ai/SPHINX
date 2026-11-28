@@ -14,6 +14,8 @@ import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettings';
 import PersonIcon from '@mui/icons-material/Person';
 import ShieldMoonIcon from '@mui/icons-material/ShieldMoon';
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
+import DescriptionIcon from '@mui/icons-material/Description';
+import NotificationsIcon from '@mui/icons-material/Notifications';
 import { useAuth } from '../contexts/AuthContext';
 
 const DRAWER_WIDTH = 260;
@@ -39,13 +41,7 @@ export const Sidebar = ({ mobileOpen, handleDrawerToggle }) => {
       { label: 'Dashboard', path: '/dashboard', icon: <DashboardIcon /> },
       { label: 'Patient Directory', path: '/patients', icon: <PeopleIcon /> },
       { label: 'Appointments', path: '/appointments', icon: <EventIcon /> },
-      { label: 'My Account', path: '/profile', icon: <PersonIcon /> },
-    ];
-  } else if (role === 'INSURANCE_OFFICER') {
-    navItems = [
-      { label: 'Dashboard', path: '/dashboard', icon: <DashboardIcon /> },
-      { label: 'Patient Directory', path: '/patients', icon: <PeopleIcon /> },
-      { label: 'Billing & Claims', path: '/billing', icon: <ReceiptLongIcon /> },
+      { label: 'Insurance & Billing', path: '/billing', icon: <ReceiptLongIcon /> },
       { label: 'My Account', path: '/profile', icon: <PersonIcon /> },
     ];
   } else if (role === 'DOCTOR') {
@@ -55,6 +51,14 @@ export const Sidebar = ({ mobileOpen, handleDrawerToggle }) => {
       { label: 'My Patients', path: '/patients', icon: <PeopleIcon /> },
       { label: 'My Appointments', path: '/appointments', icon: <EventIcon /> },
       { label: 'My Account', path: '/profile', icon: <PersonIcon /> },
+    ];
+  } else if (role === 'PATIENT') {
+    navItems = [
+      { label: 'Patient Portal', path: '/patient-portal', icon: <HealthAndSafetyIcon /> },
+      { label: 'My Health Records', path: '/patient-portal/records', icon: <DescriptionIcon /> },
+      { label: 'My Appointments', path: '/patient-portal/appointments', icon: <EventIcon /> },
+      { label: 'Notifications', path: '/patient-portal/notifications', icon: <NotificationsIcon /> },
+      { label: 'My Account', path: '/patient-portal/account', icon: <PersonIcon /> },
     ];
   } else {
     // NURSE
@@ -79,7 +83,7 @@ export const Sidebar = ({ mobileOpen, handleDrawerToggle }) => {
             SPHINX
           </Typography>
           <Typography variant="caption" color="text.secondary" fontWeight="600">
-            Searchable Encryption
+            {role === 'PATIENT' ? 'Patient Portal' : 'Searchable Encryption'}
           </Typography>
         </Box>
       </Box>

@@ -4,65 +4,58 @@ from flask_jwt_extended import verify_jwt_in_request, get_jwt_identity
 from app.models.user import User
 from app.models.audit_log import AuditLog
 from app.extensions import db
-from app.utils.exceptions import PurposeRequiredException
-
-from app.models.role import Role
-
-VALID_PURPOSES = {'TREATMENT', 'BILLING', 'RESEARCH', 'EMERGENCY', 'ADMINISTRATIVE', 'APPOINTMENT'}
-
-ROLE_PURPOSES_MAP = {
-    Role.ADMIN: {'ADMINISTRATIVE'},
-    Role.DOCTOR: {'TREATMENT', 'EMERGENCY', 'RESEARCH'},
-    Role.NURSE: {'TREATMENT', 'EMERGENCY'},
-    Role.RECEPTIONIST: {'ADMINISTRATIVE', 'APPOINTMENT'},
-    Role.INSURANCE_OFFICER: {'BILLING'}
-}
 
 
-def audit_log(action: str, require_purpose: bool = True):
+def audit_log(action: str, require_purpose: bool = False):
     """
-    Decorator that enforces access purpose validation and logs access telemetry to AuditLogs table.
-    Captures: Who (user_id/role), When (timestamp), Why (purpose), Patient (patient_id), Action, IP, User Agent.
+    Decorator that logs access telemetry to the immutable AuditLogs table.
+    Normal access relies strictly on RBAC, user roles, and patient-level authorization
+    without requiring purpose declarations. Emergency Break-Glass events are
+    independently logged and flagged as 'EMERGENCY'.
     """
     def decorator(fn):
         @wraps(fn)
         def wrapper(*args, **kwargs):
             verify_jwt_in_request()
             user_id = get_jwt_identity()
-            user = User.query.get(user_id)
+            user = db.session.get(User, user_id)
             user_role = user.role.name if user and user.role else 'UNKNOWN'
 
-            # Extract purpose from header X-Access-Purpose or request query/json
-            purpose = request.headers.get('X-Access-Purpose')
-            if not purpose and request.is_json and request.json:
-                purpose = request.json.get('purpose')
-            if not purpose:
-                purpose = request.args.get('purpose')
-
-            if require_purpose:
-                if not purpose or purpose.upper() not in VALID_PURPOSES:
-                    raise PurposeRequiredException("Explicit valid access purpose declaration is required.")
-
-                purpose = purpose.upper()
-                allowed_role_purposes = ROLE_PURPOSES_MAP.get(user_role, set())
-                if purpose not in allowed_role_purposes:
-                    raise PurposeRequiredException(
-                        f"Access purpose '{purpose}' is not authorized for role '{user_role}'. Allowed: {list(allowed_role_purposes)}"
-                    )
-            else:
-                purpose = (purpose.upper() if purpose else 'GENERAL')
-
-            # Extract patient_id if present in kwargs or request
+            # Extract internal patient_id from integer ID or patient_public_id / public_id UUID
             patient_id = kwargs.get('patient_id') or kwargs.get('id')
             if not patient_id and request.is_json and request.json:
                 patient_id = request.json.get('patient_id')
+
+            resolved_patient_id = int(patient_id) if patient_id and str(patient_id).isdigit() else None
+            if resolved_patient_id is None:
+                pub_id = kwargs.get('patient_public_id') or kwargs.get('public_id')
+                if not pub_id and request.is_json and request.json:
+                    pub_id = request.json.get('patient_public_id')
+                if pub_id and isinstance(pub_id, str):
+                    try:
+                        from app.models.patient import Patient
+                        pat = Patient.query.filter_by(public_id=pub_id).first()
+                        if pat:
+                            resolved_patient_id = pat.id
+                    except Exception:
+                        pass
+
+            # Check if an active Emergency Break-Glass grant exists for this user + patient
+            purpose = 'STANDARD'
+            if resolved_patient_id and user_id:
+                try:
+                    from app.services.emergency_access_service import EmergencyAccessService
+                    if EmergencyAccessService.has_active_grant(int(user_id), resolved_patient_id):
+                        purpose = 'EMERGENCY'
+                except Exception:
+                    pass
 
             # Log to DB
             log_entry = AuditLog(
                 user_id=user_id,
                 user_role=user_role,
                 action=action,
-                patient_id=int(patient_id) if patient_id and str(patient_id).isdigit() else None,
+                patient_id=resolved_patient_id,
                 purpose=purpose,
                 ip_address=request.remote_addr or request.headers.get('X-Forwarded-For', '127.0.0.1'),
                 user_agent=request.user_agent.string[:250] if request.user_agent else 'Unknown'

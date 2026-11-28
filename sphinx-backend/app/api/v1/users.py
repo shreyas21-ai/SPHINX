@@ -1,5 +1,5 @@
 from flask import Blueprint, request, jsonify
-from flask_jwt_extended import jwt_required
+from flask_jwt_extended import jwt_required, get_jwt_identity
 from app.services.user_service import UserService
 from app.utils.rbac import roles_allowed
 from app.models.role import Role
@@ -43,13 +43,14 @@ def get_user(public_id):
     }), 200
 
 
-@users_bp.route('/<public_id>/status', methods=['PATCH'])
+@users_bp.route('/<public_id>/status', methods=['PATCH', 'PUT'])
 @jwt_required()
 @roles_allowed(Role.ADMIN)
 def update_status(public_id):
+    current_user_id = int(get_jwt_identity())
     req = request.get_json() or {}
     is_active = req.get('is_active', True)
-    u = UserService.update_user_status(public_id, is_active)
+    u = UserService.update_user_status(public_id, is_active, current_user_id=current_user_id)
     return jsonify({
         'status': 'success',
         'message': f"User status updated to {'active' if is_active else 'inactive'}.",

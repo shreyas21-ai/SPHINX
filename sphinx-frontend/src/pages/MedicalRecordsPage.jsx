@@ -41,7 +41,7 @@ export const MedicalRecordsPage = () => {
           Secure Search & Directory Access
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 600, mx: 'auto', mb: 3 }}>
-          To view or query medical records, use the Cryptographic Search Console or select a patient from the Patient Directory. Every access request requires a declared Purpose of Access.
+          To view or query medical records, use the Cryptographic Search Console or select a patient from the Patient Directory. Access is strictly governed by your clinical role and patient authorization.
         </Typography>
 
         <Box display="flex" justifyContent="center" gap={2}>

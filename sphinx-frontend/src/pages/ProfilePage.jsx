@@ -34,13 +34,16 @@ export const ProfilePage = () => {
 
     setLoading(true);
     try {
-      // Password reset request logic
-      setMessage({ type: 'success', text: 'Password changed successfully.' });
+      const res = await api.post('/auth/change-password', {
+        current_password: oldPassword,
+        new_password: newPassword,
+      });
+      setMessage({ type: 'success', text: res.data?.message || 'Password changed successfully.' });
       setOldPassword('');
       setNewPassword('');
       setConfirmPassword('');
     } catch (err) {
-      setMessage({ type: 'error', text: err.response?.data?.message || 'Password update failed.' });
+      setMessage({ type: 'error', text: err.response?.data?.message || 'Password update failed. Please check your current password.' });
     } finally {
       setLoading(false);
     }

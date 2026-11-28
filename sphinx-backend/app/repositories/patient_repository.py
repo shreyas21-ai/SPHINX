@@ -6,7 +6,7 @@ from app.models.patient import Patient
 class PatientRepository:
     @staticmethod
     def get_by_id(patient_id: int) -> Optional[Patient]:
-        return Patient.query.get(patient_id)
+        return db.session.get(Patient, patient_id)
 
     @staticmethod
     def get_by_public_id(public_id: str) -> Optional[Patient]:
@@ -44,13 +44,14 @@ class PatientRepository:
 
     @staticmethod
     def get_authorized_patient_ids_for_doctor(doctor_id: int) -> Set[int]:
-        """Returns set of patient IDs assigned to or associated with doctor via appointments or records."""
+        """Returns set of patient IDs assigned to or associated with doctor via primary assignment, appointments or records."""
         from app.models.appointment import Appointment
         from app.models.medical_record import MedicalRecord
 
+        assigned_ids = {p.id for p in Patient.query.filter_by(assigned_doctor_id=doctor_id).all()}
         apt_ids = {a.patient_id for a in Appointment.query.filter_by(doctor_id=doctor_id).all()}
         mr_ids = {m.patient_id for m in MedicalRecord.query.filter_by(doctor_id=doctor_id).all()}
-        return apt_ids.union(mr_ids)
+        return assigned_ids.union(apt_ids).union(mr_ids)
 
     @staticmethod
     def get_patients_by_doctor(doctor_id: int) -> List[Patient]:

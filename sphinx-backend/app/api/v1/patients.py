@@ -32,15 +32,15 @@ def create_patient():
 
 @patients_bp.route('', methods=['GET'])
 @jwt_required()
-@roles_allowed(Role.ADMIN, Role.DOCTOR, Role.NURSE, Role.RECEPTIONIST, Role.INSURANCE_OFFICER)
-@audit_log(action='LIST_PATIENTS', require_purpose=True)
+@roles_allowed(Role.ADMIN, Role.DOCTOR, Role.NURSE, Role.RECEPTIONIST)
+@audit_log(action='LIST_PATIENTS')
 def list_patients():
     user_id = int(get_jwt_identity())
     user = UserRepository.get_by_id(user_id)
     role_name = user.role.name if user and user.role else 'RECEPTIONIST'
 
     page = request.args.get('page', 1, type=int)
-    per_page = request.args.get('per_page', 50, type=int)
+    per_page = request.args.get('per_page', 500, type=int)
 
     patients = PatientService.list_patients(role_name=role_name, page=page, per_page=per_page, user_id=user_id)
     return jsonify({
@@ -52,24 +52,39 @@ def list_patients():
 
 @patients_bp.route('/<public_id>', methods=['GET'])
 @jwt_required()
-@roles_allowed(Role.ADMIN, Role.DOCTOR, Role.NURSE, Role.RECEPTIONIST, Role.INSURANCE_OFFICER)
-@audit_log(action='VIEW_PATIENT_DEMOGRAPHICS', require_purpose=True)
+@roles_allowed(Role.ADMIN, Role.DOCTOR, Role.NURSE, Role.RECEPTIONIST)
+@audit_log(action='VIEW_PATIENT_DEMOGRAPHICS')
 def get_patient(public_id):
     user_id = int(get_jwt_identity())
     user = UserRepository.get_by_id(user_id)
     role_name = user.role.name if user and user.role else 'RECEPTIONIST'
-    purpose = request.headers.get('X-Access-Purpose') or request.args.get('purpose')
 
-    patient = PatientService.get_patient_by_public_id(public_id, role_name=role_name, user_id=user_id, purpose=purpose)
+    patient = PatientService.get_patient_by_public_id(public_id, role_name=role_name, user_id=user_id)
     return jsonify({
         'status': 'success',
         'data': patient
     }), 200
 
 
+@patients_bp.route('/<public_id>/assign-doctor', methods=['PATCH', 'PUT', 'POST'])
+@jwt_required()
+@roles_allowed(Role.ADMIN, Role.RECEPTIONIST)
+@audit_log(action='ASSIGN_DOCTOR_TO_PATIENT', require_purpose=False)
+def assign_doctor_to_patient(public_id):
+    """Assigns or reassigns an attending physician to the patient."""
+    data = request.get_json() or {}
+    doctor_public_id = data.get('doctor_public_id') or data.get('assigned_doctor_public_id')
+    patient_dict = PatientService.assign_doctor(public_id, doctor_public_id)
+    return jsonify({
+        'status': 'success',
+        'message': 'Attending doctor assigned to patient successfully.',
+        'data': patient_dict
+    }), 200
+
+
 @patients_bp.route('/<public_id>', methods=['PUT'])
 @jwt_required()
-@roles_allowed(Role.ADMIN)
+@roles_allowed(Role.ADMIN, Role.RECEPTIONIST)
 @audit_log(action='UPDATE_PATIENT', require_purpose=False)
 def update_patient(public_id):
     data = request.get_json() or {}

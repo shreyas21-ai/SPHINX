@@ -4,7 +4,7 @@ from flask import jsonify
 class APIException(Exception):
     """Base Custom Exception for API Errors."""
     def __init__(self, message: str, status_code: int = 400, payload: dict = None):
-        super().__init__()
+        super().__init__(message)
         self.message = message
         self.status_code = status_code
         self.payload = payload or {}

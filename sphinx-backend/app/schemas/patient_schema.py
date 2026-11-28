@@ -12,6 +12,8 @@ class PatientCreateSchema(Schema):
     insurance_provider = fields.Str(required=False)
     policy_number = fields.Str(required=False)
     blood_group = fields.Str(required=False)
+    assigned_doctor_public_id = fields.Str(required=False, allow_none=True)
+    doctor_public_id = fields.Str(required=False, allow_none=True)
 
 class PatientUpdateSchema(Schema):
     first_name = fields.Str(required=False, validate=validate.Length(min=1, max=80))
@@ -24,6 +26,8 @@ class PatientUpdateSchema(Schema):
     insurance_provider = fields.Str(required=False)
     policy_number = fields.Str(required=False)
     blood_group = fields.Str(required=False)
+    assigned_doctor_public_id = fields.Str(required=False, allow_none=True)
+    doctor_public_id = fields.Str(required=False, allow_none=True)
 
 
 class PatientResponseSchema(Schema):
@@ -38,5 +42,7 @@ class PatientResponseSchema(Schema):
     insurance_provider = fields.Str()
     policy_number = fields.Str()
     blood_group = fields.Str()
+    assigned_doctor_public_id = fields.Str(allow_none=True)
+    assigned_doctor_name = fields.Str(allow_none=True)
     created_at = fields.DateTime(dump_only=True)
     updated_at = fields.DateTime(dump_only=True)

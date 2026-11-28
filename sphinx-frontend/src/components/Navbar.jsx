@@ -7,18 +7,16 @@ import {
 import MenuIcon from '@mui/icons-material/Menu';
 import Brightness4Icon from '@mui/icons-material/Brightness4';
 import Brightness7Icon from '@mui/icons-material/Brightness7';
-import LockIcon from '@mui/icons-material/Lock';
+import NotificationsIcon from '@mui/icons-material/Notifications';
 import PersonIcon from '@mui/icons-material/Person';
 import LogoutIcon from '@mui/icons-material/Logout';
 import { useAuth } from '../contexts/AuthContext';
-import { usePurpose } from '../contexts/PurposeContext';
 import { useThemeContext } from '../contexts/ThemeContext';
 import { DRAWER_WIDTH } from './Sidebar';
 
 export const Navbar = ({ handleDrawerToggle }) => {
   const navigate = useNavigate();
   const { user, role, logout } = useAuth();
-  const { purpose, requirePurposeConfirmation } = usePurpose();
   const { mode, toggleTheme } = useThemeContext();
 
   const [anchorEl, setAnchorEl] = useState(null);
@@ -30,10 +28,6 @@ export const Navbar = ({ handleDrawerToggle }) => {
     handleMenuClose();
     logout();
     navigate('/login');
-  };
-
-  const handlePurposeClick = () => {
-    requirePurposeConfirmation(() => {});
   };
 
   return (
@@ -60,22 +54,23 @@ export const Navbar = ({ handleDrawerToggle }) => {
             <MenuIcon />
           </IconButton>
           <Typography variant="subtitle1" fontWeight="700" color="primary">
-            Enterprise Healthcare Record Retrieval Platform
+            {role === 'PATIENT' ? 'SPHINX Patient Portal' : 'Enterprise Healthcare Record Retrieval Platform'}
           </Typography>
         </Box>
 
         <Box display="flex" alignItems="center" gap={1.5}>
-          {/* Active Purpose Chip */}
-          <Tooltip title="Current HIPAA Purpose Header attached to outgoing requests. Click to change.">
-            <Chip
-              icon={<LockIcon fontSize="small" />}
-              label={`Purpose: ${purpose}`}
-              color="primary"
-              variant="outlined"
-              onClick={handlePurposeClick}
-              sx={{ fontWeight: 700, cursor: 'pointer' }}
-            />
-          </Tooltip>
+          {/* Patient Notifications Icon */}
+          {role === 'PATIENT' && (
+            <Tooltip title="Care Alerts & Notifications">
+              <IconButton
+                color="inherit"
+                onClick={() => navigate('/patient-portal/notifications')}
+                aria-label="Patient Notifications"
+              >
+                <NotificationsIcon />
+              </IconButton>
+            </Tooltip>
+          )}
 
           {/* Theme Toggle */}
           <Tooltip title="Toggle Light/Dark Theme">
@@ -98,9 +93,24 @@ export const Navbar = ({ handleDrawerToggle }) => {
             transformOrigin={{ horizontal: 'right', vertical: 'top' }}
             anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}
           >
-            <MenuItem onClick={() => { handleMenuClose(); navigate('/profile'); }}>
-              <PersonIcon fontSize="small" sx={{ mr: 1 }} /> My Profile
+            <MenuItem onClick={() => {
+              handleMenuClose();
+              if (role === 'PATIENT') {
+                navigate('/patient-portal/account');
+              } else {
+                navigate('/profile');
+              }
+            }}>
+              <PersonIcon fontSize="small" sx={{ mr: 1 }} /> {role === 'PATIENT' ? 'My Account' : 'My Profile'}
             </MenuItem>
+            {role === 'PATIENT' && (
+              <MenuItem onClick={() => {
+                handleMenuClose();
+                navigate('/patient-portal/notifications');
+              }}>
+                <NotificationsIcon fontSize="small" sx={{ mr: 1 }} /> Notifications
+              </MenuItem>
+            )}
             <MenuItem onClick={handleLogout} sx={{ color: 'error.main' }}>
               <LogoutIcon fontSize="small" sx={{ mr: 1 }} /> Logout
             </MenuItem>

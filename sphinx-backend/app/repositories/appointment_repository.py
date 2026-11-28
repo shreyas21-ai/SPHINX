@@ -1,13 +1,14 @@
 from typing import Optional, List
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from app.extensions import db
 from app.models.appointment import Appointment
+from app.utils.timezone import get_ist_day_bounds_utc, utcnow_naive
 
 
 class AppointmentRepository:
     @staticmethod
     def get_by_id(appointment_id: int) -> Optional[Appointment]:
-        return Appointment.query.get(appointment_id)
+        return db.session.get(Appointment, appointment_id)
 
     @staticmethod
     def get_by_public_id(public_id: str) -> Optional[Appointment]:
@@ -43,26 +44,48 @@ class AppointmentRepository:
 
     @staticmethod
     def count_today_appointments() -> int:
-        today_start = datetime.combine(date.today(), datetime.min.time())
-        today_end = datetime.combine(date.today(), datetime.max.time())
-        return Appointment.query.filter(Appointment.appointment_date >= today_start, Appointment.appointment_date <= today_end).count()
+        start_utc, end_utc = get_ist_day_bounds_utc()
+        return Appointment.query.filter(Appointment.appointment_date >= start_utc, Appointment.appointment_date <= end_utc).count()
 
     @staticmethod
     def count_today_appointments_for_doctor(doctor_id: int) -> int:
-        today_start = datetime.combine(date.today(), datetime.min.time())
-        today_end = datetime.combine(date.today(), datetime.max.time())
+        start_utc, end_utc = get_ist_day_bounds_utc()
         return Appointment.query.filter(
             Appointment.doctor_id == doctor_id,
-            Appointment.appointment_date >= today_start,
-            Appointment.appointment_date <= today_end
+            Appointment.appointment_date >= start_utc,
+            Appointment.appointment_date <= end_utc
         ).count()
 
     @staticmethod
     def count_today_appointments_for_nurse(nurse_id: int) -> int:
-        today_start = datetime.combine(date.today(), datetime.min.time())
-        today_end = datetime.combine(date.today(), datetime.max.time())
+        start_utc, end_utc = get_ist_day_bounds_utc()
         return Appointment.query.filter(
             Appointment.nurse_id == nurse_id,
-            Appointment.appointment_date >= today_start,
-            Appointment.appointment_date <= today_end
+            Appointment.appointment_date >= start_utc,
+            Appointment.appointment_date <= end_utc
         ).count()
+
+    @staticmethod
+    def count_upcoming_appointments() -> int:
+        start_utc, _ = get_ist_day_bounds_utc()
+        return Appointment.query.filter(
+            Appointment.appointment_date >= start_utc,
+            Appointment.status == Appointment.STATUS_SCHEDULED
+        ).count()
+
+    @staticmethod
+    def get_today_appointments() -> List[Appointment]:
+        start_utc, end_utc = get_ist_day_bounds_utc()
+        return Appointment.query.filter(
+            Appointment.appointment_date >= start_utc,
+            Appointment.appointment_date <= end_utc
+        ).order_by(Appointment.appointment_date.asc()).all()
+
+    @staticmethod
+    def get_upcoming_appointments(limit: int = 5) -> List[Appointment]:
+        start_utc, _ = get_ist_day_bounds_utc()
+        return Appointment.query.filter(
+            Appointment.appointment_date >= start_utc,
+            Appointment.status == Appointment.STATUS_SCHEDULED
+        ).order_by(Appointment.appointment_date.asc()).limit(limit).all()
+

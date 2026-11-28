@@ -19,6 +19,24 @@ def create_app(config_name: str = 'development') -> Flask:
     jwt.init_app(app)
     cors.init_app(app, resources={r"/api/*": {"origins": "*"}})
 
+    # Token invalidation / revocation loader for deactivated accounts
+    @jwt.token_in_blocklist_loader
+    def check_if_token_revoked(_jwt_header, jwt_payload):
+        user_id = jwt_payload.get('sub')
+        if not user_id:
+            return False
+        from app.models.user import User
+        try:
+            user = db.session.get(User, int(user_id)) if str(user_id).isdigit() else None
+            if not user or not user.is_active:
+                return True
+            token_role = jwt_payload.get('role')
+            if user.role and token_role and token_role != user.role.name:
+                return True
+            return False
+        except Exception:
+            return False
+
     # Register custom error handlers
     register_error_handlers(app)
 

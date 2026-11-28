@@ -53,12 +53,23 @@ def test_patient_crud_flow(client, app, admin_user, doctor_user):
     res_update_doc = client.put(f'/api/v1/patients/{public_id}', json=update_payload, headers=headers_doctor)
     assert res_update_doc.status_code == 403
 
-    # 3. Update Patient - Success for Admin
+    # 3. Update Patient with extraneous public_id in body - Rejected by Schema (400)
+    invalid_payload = {
+        'public_id': public_id,
+        'first_name': 'Johnny'
+    }
+    res_update_invalid = client.put(f'/api/v1/patients/{public_id}', json=invalid_payload, headers=headers_admin)
+    assert res_update_invalid.status_code == 400
+    errors = res_update_invalid.get_json().get('errors', {})
+    assert 'public_id' in errors
+
+    # 4. Update Patient with clean fields - Success for Admin
     res_update_admin = client.put(f'/api/v1/patients/{public_id}', json=update_payload, headers=headers_admin)
     assert res_update_admin.status_code == 200
     updated_data = res_update_admin.get_json()['data']
     assert updated_data['first_name'] == 'Johnny'
     assert updated_data['blood_group'] == 'A+'
+
 
     # Verify DB state after update (AES encryption maintained & HMAC index updated)
     with app.app_context():

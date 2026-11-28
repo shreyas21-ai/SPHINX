@@ -3,7 +3,6 @@ import { Outlet } from 'react-router-dom';
 import { Box, Toolbar } from '@mui/material';
 import { Navbar } from '../components/Navbar';
 import { Sidebar, DRAWER_WIDTH } from '../components/Sidebar';
-import { PurposeDialog } from '../components/PurposeDialog';
 
 export const MainLayout = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -30,9 +29,6 @@ export const MainLayout = () => {
         <Toolbar />
         <Outlet />
       </Box>
-
-      {/* Global Purpose-Based Access Modal Dialog */}
-      <PurposeDialog />
     </Box>
   );
 };

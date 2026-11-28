@@ -7,7 +7,7 @@ from app.models.role import Role
 class UserRepository:
     @staticmethod
     def get_by_id(user_id: int) -> Optional[User]:
-        return User.query.get(user_id)
+        return db.session.get(User, user_id)
 
     @staticmethod
     def get_by_public_id(public_id: str) -> Optional[User]:
@@ -27,7 +27,7 @@ class UserRepository:
 
     @staticmethod
     def get_role_by_id(role_id: int) -> Optional[Role]:
-        return Role.query.get(role_id)
+        return db.session.get(Role, role_id)
 
     @staticmethod
     def create(user: User) -> User:

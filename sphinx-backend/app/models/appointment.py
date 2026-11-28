@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime
 from app.extensions import db
+from app.utils.timezone import utcnow_naive
 
 
 class Appointment(db.Model):
@@ -20,8 +21,8 @@ class Appointment(db.Model):
     status = db.Column(db.String(30), default=STATUS_SCHEDULED, nullable=False)
     reason = db.Column(db.String(255), nullable=True)
 
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = db.Column(db.DateTime, default=utcnow_naive, nullable=False)
+    updated_at = db.Column(db.DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
 
     def __repr__(self):
         return f"<Appointment ID: {self.id} PatientID: {self.patient_id} DoctorID: {self.doctor_id} Date: {self.appointment_date}>"

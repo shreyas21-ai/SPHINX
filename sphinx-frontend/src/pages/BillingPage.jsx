@@ -2,53 +2,78 @@ import React, { useState, useEffect } from 'react';
 import {
   Box, Card, CardContent, Typography, Grid, Button, TextField,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  IconButton, Chip, Divider, Alert, CircularProgress, Paper, MenuItem
+  IconButton, Chip, Divider, Alert, Paper, MenuItem, Switch, FormControlLabel
 } from '@mui/material';
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import AddCircleIcon from '@mui/icons-material/AddCircle';
 import DeleteIcon from '@mui/icons-material/Delete';
-import CalculateIcon from '@mui/icons-material/Calculate';
 import ShieldIcon from '@mui/icons-material/Shield';
-import PersonIcon from '@mui/icons-material/Person';
+import PrintIcon from '@mui/icons-material/Print';
+import VisibilityIcon from '@mui/icons-material/Visibility';
+import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import api from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
-import { usePurpose } from '../contexts/PurposeContext';
+import { PrintableBillModal } from '../components/PrintableBillModal';
+
+const CHARGE_CATEGORIES = ['Consultation', 'Treatment', 'Medication', 'Laboratory', 'Other'];
 
 const DEFAULT_ITEMS = [
-  { item_name: 'Consultation', quantity: 1, unit_price: 500 },
-  { item_name: 'Lab tests', quantity: 1, unit_price: 800 },
-  { item_name: 'Room', quantity: 1, unit_price: 2000 },
-  { item_name: 'Medicines', quantity: 1, unit_price: 700 },
-  { item_name: 'Treatment', quantity: 1, unit_price: 6000 }
+  { category: 'Consultation', item_name: 'Consultation Charges', quantity: 1, unit_price: 500 },
+  { category: 'Treatment', item_name: 'Treatment / Procedure', quantity: 1, unit_price: 2000 },
+  { category: 'Medication', item_name: 'Medications', quantity: 1, unit_price: 500 },
+  { category: 'Laboratory', item_name: 'Laboratory Tests', quantity: 1, unit_price: 800 },
 ];
+
+const newIdempotencyKey = () => (
+  typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `bill-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+);
+
+const formatMoney = (val, masked) => (
+  masked ? '₹****' : `₹${Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+);
 
 export const BillingPage = () => {
   const { role } = useAuth();
-  const { purpose } = usePurpose();
 
   const [patients, setPatients] = useState([]);
   const [selectedPatientId, setSelectedPatientId] = useState('');
   const [patientDetails, setPatientDetails] = useState(null);
-  const [clinicalRecord, setClinicalRecord] = useState(null);
+  const [patientAppointments, setPatientAppointments] = useState([]);
   const [billingHistory, setBillingHistory] = useState([]);
   const [loadingPatients, setLoadingPatients] = useState(true);
 
-  // Billing Itemizer State
+  // Section 1: Generate Bill State
+  const [selectedAppointmentId, setSelectedAppointmentId] = useState('');
   const [items, setItems] = useState(DEFAULT_ITEMS);
-  const [approvedAmount, setApprovedAmount] = useState(8000);
-  const [claimNotes, setClaimNotes] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [hasInsurance, setHasInsurance] = useState(false);
+  const [insuranceProvider, setInsuranceProvider] = useState('');
+  const [policyNumber, setPolicyNumber] = useState('');
+  const [approvedAmount, setApprovedAmount] = useState(0);
+  const [claimReference, setClaimReference] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('CASH');
+  const [paymentStatus, setPaymentStatus] = useState('PAID');
+  const [transactionRef, setTransactionRef] = useState('');
+  const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
+  const [savingBill, setSavingBill] = useState(false);
+  const [lastGeneratedBill, setLastGeneratedBill] = useState(null);
+
+  // Section 3: History & Print State
+  const [maskFinancials, setMaskFinancials] = useState(false);
+  const [printBill, setPrintBill] = useState(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
   const fetchPatients = async () => {
     setLoadingPatients(true);
     try {
-      const res = await api.get('/patients');
+      const res = await api.get('/patients?per_page=500');
       if (res.data?.status === 'success') {
-        setPatients(res.data.data);
-        if (res.data.data.length > 0) {
-          setSelectedPatientId(res.data.data[0].public_id);
+        const list = res.data.data || [];
+        setPatients(list);
+        if (list.length > 0 && !selectedPatientId) {
+          setSelectedPatientId(list[0].public_id);
         }
       }
     } catch (err) {
@@ -61,33 +86,32 @@ export const BillingPage = () => {
   const fetchPatientBillingData = async (patientPublicId) => {
     if (!patientPublicId) return;
     setError('');
-    setSuccess('');
     try {
-      // 1. Fetch Patient Demographics & Insurance info
-      const patRes = await api.get(`/patients/${patientPublicId}`);
-      if (patRes.data?.status === 'success') {
-        setPatientDetails(patRes.data.data);
+      const [patRes, billRes, aptRes] = await Promise.allSettled([
+        api.get(`/patients/${patientPublicId}`),
+        api.get(`/billing/patient/${patientPublicId}`),
+        api.get('/appointments'),
+      ]);
+
+      if (patRes.status === 'fulfilled' && patRes.value.data?.status === 'success') {
+        const pat = patRes.value.data.data;
+        setPatientDetails(pat);
+        const hasPatIns = Boolean(pat.insurance_provider || pat.policy_number);
+        setHasInsurance(hasPatIns);
+        setInsuranceProvider(pat.insurance_provider || '');
+        setPolicyNumber(pat.policy_number || '');
       }
 
-      // 2. Fetch Patient Medical Records for claim context (diagnosis & treatment procedure)
-      try {
-        const medRes = await api.get(`/medical-records/patient/${patientPublicId}`);
-        if (medRes.data?.status === 'success' && medRes.data.data.length > 0) {
-          setClinicalRecord(medRes.data.data[0]);
-        } else {
-          setClinicalRecord(null);
-        }
-      } catch {
-        setClinicalRecord(null);
+      if (billRes.status === 'fulfilled' && billRes.value.data?.status === 'success') {
+        setBillingHistory(billRes.value.data.data || []);
       }
 
-      // 3. Fetch Billing History
-      const billRes = await api.get(`/billing/patient/${patientPublicId}`);
-      if (billRes.data?.status === 'success') {
-        setBillingHistory(billRes.data.data);
+      if (aptRes.status === 'fulfilled' && aptRes.value.data?.status === 'success') {
+        const allApts = aptRes.value.data.data || [];
+        setPatientAppointments(allApts.filter((a) => a.patient_public_id === patientPublicId));
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to load patient claim data.');
+      setError(err.response?.data?.message || 'Failed to load patient billing data.');
     }
   };
 
@@ -97,327 +121,469 @@ export const BillingPage = () => {
 
   useEffect(() => {
     if (selectedPatientId) {
+      setSelectedAppointmentId('');
+      setApprovedAmount(0);
+      setClaimReference('');
+      setTransactionRef('');
+      setLastGeneratedBill(null);
+      setIdempotencyKey(newIdempotencyKey());
       fetchPatientBillingData(selectedPatientId);
     }
   }, [selectedPatientId]);
 
-  // Billing Math Calculations
   const handleItemChange = (index, field, value) => {
     const updated = [...items];
-    updated[index][field] = field === 'item_name' ? value : Math.max(0, Number(value));
+    updated[index][field] = (field === 'item_name' || field === 'category') ? value : Math.max(0, Number(value));
     setItems(updated);
   };
 
-  const handleAddItem = () => {
-    setItems([...items, { item_name: '', quantity: 1, unit_price: 0 }]);
-  };
+  const totalBill = items.reduce((sum, item) => sum + (Number(item.quantity || 0) * Number(item.unit_price || 0)), 0);
+  const effectiveApproved = hasInsurance ? Math.min(totalBill, Math.max(0, Number(approvedAmount || 0))) : 0;
+  const patientPayable = Math.max(0, totalBill - effectiveApproved);
 
-  const handleRemoveItem = (index) => {
-    setItems(items.filter((_, i) => i !== index));
-  };
-
-  const calculateTotalBill = () => {
-    return items.reduce((sum, item) => sum + (Number(item.quantity || 0) * Number(item.unit_price || 0)), 0);
-  };
-
-  const totalBill = calculateTotalBill();
-  const patientPayable = Math.max(0, totalBill - Number(approvedAmount || 0));
-
-  const handleSaveClaim = async (e) => {
+  const handleGenerateBill = async (e) => {
     e.preventDefault();
-    setSaving(true);
+    if (hasInsurance && Number(approvedAmount) > totalBill) {
+      setError('Insurance-approved amount cannot exceed total bill amount.');
+      return;
+    }
+    setSavingBill(true);
     setError('');
     setSuccess('');
     try {
       const payload = {
         patient_public_id: selectedPatientId,
-        items: items,
-        approved_amount: Number(approvedAmount),
-        insurance_provider: patientDetails?.insurance_provider || 'Direct Insurance',
-        policy_number: patientDetails?.policy_number || 'POL-GENERAL',
-        claim_notes: claimNotes
+        appointment_public_id: selectedAppointmentId || null,
+        idempotency_key: idempotencyKey,
+        items,
+        has_insurance: hasInsurance,
+        insurance_provider: hasInsurance ? (insuranceProvider || null) : null,
+        policy_number: hasInsurance ? (policyNumber || null) : null,
+        approved_amount: hasInsurance ? Number(approvedAmount || 0) : 0,
+        claim_reference: hasInsurance ? (claimReference || null) : null,
+        payment_method: paymentMethod,
+        payment_status: paymentStatus,
+        transaction_ref: transactionRef || null,
       };
-
       const res = await api.post('/billing', payload);
       if (res.data?.status === 'success') {
-        setSuccess('Billing statement and insurance claim processed and saved!');
+        const created = res.data.data;
+        setLastGeneratedBill(created);
+        setSuccess(`Bill ${created.bill_number} saved successfully.`);
+        setIdempotencyKey(newIdempotencyKey());
         fetchPatientBillingData(selectedPatientId);
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to save billing statement.');
+      setError(err.response?.data?.message || 'Failed to save hospital bill.');
     } finally {
-      setSaving(false);
+      setSavingBill(false);
     }
   };
 
+  const handleUpdatePaymentStatus = async (billPublicId, newStatus) => {
+    setError('');
+    try {
+      const res = await api.patch(`/billing/${billPublicId}/payment-status`, { payment_status: newStatus });
+      if (res.data?.status === 'success') {
+        setSuccess('Payment status updated.');
+        fetchPatientBillingData(selectedPatientId);
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to update payment status.');
+    }
+  };
+
+  const latestInsuredBill = billingHistory.find((b) => b.has_insurance) || null;
+
   return (
     <Box>
-      <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
+      {/* Header */}
+      <Box display="flex" justifyContent="space-between" alignItems="center" mb={3} flexWrap="wrap" gap={2}>
         <Box display="flex" alignItems="center" gap={1.5}>
           <ReceiptLongIcon color="primary" sx={{ fontSize: 36 }} />
           <Box>
             <Typography variant="h4" fontWeight="700">
-              Insurance Claims & Hospital Billing Engine
+              Insurance &amp; Hospital Billing
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Calculate Total Bill • Determine Insurance Coverage • Calculate Patient Payable Amount ({role})
+              Generate hospital bills with optional cashless insurance and print A4 invoices ({role})
             </Typography>
           </Box>
         </Box>
-        <Chip icon={<ShieldIcon />} label={`Audit Purpose: ${purpose}`} color="secondary" />
+        <Box display="flex" gap={1} alignItems="center">
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={maskFinancials ? <VisibilityIcon /> : <VisibilityOffIcon />}
+            onClick={() => setMaskFinancials((prev) => !prev)}
+          >
+            {maskFinancials ? 'Show Amounts' : 'Mask Amounts'}
+          </Button>
+          <Chip icon={<ShieldIcon />} label="AES-256-GCM Encrypted" color="secondary" size="small" />
+        </Box>
       </Box>
 
-      {error && <Alert severity="error" sx={{ mb: 3 }}>{error}</Alert>}
-      {success && <Alert severity="success" sx={{ mb: 3 }}>{success}</Alert>}
+      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+      {success && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>{success}</Alert>}
 
-      {/* Patient Selector */}
+      {/* SECTION 1: Generate Bill */}
       <Card variant="outlined" sx={{ mb: 3 }}>
-        <CardContent>
-          <Grid container spacing={2} alignItems="center">
-            <Grid item xs={12} sm={6}>
+        <CardContent component="form" onSubmit={handleGenerateBill}>
+          <Typography variant="h6" fontWeight="700" gutterBottom>
+            1. Generate Bill
+          </Typography>
+          <Divider sx={{ mb: 2 }} />
+
+          <Grid container spacing={2} mb={2}>
+            <Grid item xs={12} md={6}>
               <TextField
                 select
                 fullWidth
-                label="Select Patient for Billing / Claim Statement"
+                size="small"
+                label="Select Patient"
                 value={selectedPatientId}
                 onChange={(e) => setSelectedPatientId(e.target.value)}
                 disabled={loadingPatients}
               >
                 {patients.map((p) => (
                   <MenuItem key={p.public_id} value={p.public_id}>
-                    {p.first_name} {p.last_name} (#{p.public_id.substring(0, 8)}) - {p.insurance_provider || 'No Insurance'}
+                    {p.first_name} {p.last_name} (#{p.public_id.substring(0, 8)}) {p.insurance_provider ? `• ${p.insurance_provider}` : ''}
                   </MenuItem>
                 ))}
               </TextField>
             </Grid>
-            <Grid item xs={12} sm={6} display="flex" justifyContent="flex-end">
-              {patientDetails && (
-                <Box display="flex" gap={1}>
-                  <Chip label={`Provider: ${patientDetails.insurance_provider || 'N/A'}`} color="primary" variant="outlined" />
-                  <Chip label={`Policy #: ${patientDetails.policy_number || 'N/A'}`} color="secondary" variant="outlined" />
-                </Box>
-              )}
+            <Grid item xs={12} md={6}>
+              <TextField
+                select
+                fullWidth
+                size="small"
+                label="Doctor / Appointment (Optional)"
+                value={selectedAppointmentId}
+                onChange={(e) => setSelectedAppointmentId(e.target.value)}
+              >
+                <MenuItem value="">Walk-in / General Bill</MenuItem>
+                {patientAppointments.map((a) => (
+                  <MenuItem key={a.public_id} value={a.public_id}>
+                    {a.doctor_name} • {new Date(a.appointment_date).toLocaleDateString()} ({a.status})
+                  </MenuItem>
+                ))}
+              </TextField>
             </Grid>
+          </Grid>
+
+          {/* Itemized Charges */}
+          <Box display="flex" justifyContent="space-between" alignItems="center" mb={1}>
+            <Typography variant="subtitle2" fontWeight="700">Itemized Charges</Typography>
+            <Button startIcon={<AddCircleIcon />} onClick={() => setItems([...items, { category: 'Other', item_name: '', quantity: 1, unit_price: 0 }])} size="small">
+              Add Charge
+            </Button>
+          </Box>
+          <TableContainer component={Paper} variant="outlined" sx={{ mb: 2 }}>
+            <Table size="small">
+              <TableHead sx={{ bgcolor: 'action.hover' }}>
+                <TableRow>
+                  <TableCell>Category</TableCell>
+                  <TableCell>Description</TableCell>
+                  <TableCell width="85">Qty</TableCell>
+                  <TableCell width="120">Rate (₹)</TableCell>
+                  <TableCell align="right" width="120">Amount (₹)</TableCell>
+                  <TableCell width="50" />
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {items.map((item, index) => {
+                  const itemAmount = Number(item.quantity || 0) * Number(item.unit_price || 0);
+                  return (
+                    <TableRow key={index}>
+                      <TableCell>
+                        <TextField
+                          select
+                          size="small"
+                          fullWidth
+                          value={item.category || 'Other'}
+                          onChange={(e) => handleItemChange(index, 'category', e.target.value)}
+                        >
+                          {CHARGE_CATEGORIES.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+                        </TextField>
+                      </TableCell>
+                      <TableCell>
+                        <TextField
+                          size="small"
+                          fullWidth
+                          required
+                          value={item.item_name}
+                          onChange={(e) => handleItemChange(index, 'item_name', e.target.value)}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <TextField
+                          size="small"
+                          type="number"
+                          value={item.quantity}
+                          onChange={(e) => handleItemChange(index, 'quantity', e.target.value)}
+                          inputProps={{ min: 1 }}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <TextField
+                          size="small"
+                          type="number"
+                          value={item.unit_price}
+                          onChange={(e) => handleItemChange(index, 'unit_price', e.target.value)}
+                          inputProps={{ min: 0, step: '0.01' }}
+                        />
+                      </TableCell>
+                      <TableCell align="right">
+                        <Typography variant="body2" fontWeight="700">₹{itemAmount.toLocaleString()}</Typography>
+                      </TableCell>
+                      <TableCell>
+                        <IconButton size="small" color="error" onClick={() => setItems(items.filter((_, i) => i !== index))}>
+                          <DeleteIcon fontSize="small" />
+                        </IconButton>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </TableContainer>
+
+          {/* Optional Cashless Insurance */}
+          <FormControlLabel
+            control={<Switch checked={hasInsurance} onChange={(e) => setHasInsurance(e.target.checked)} />}
+            label="Apply Cashless Health Insurance (Optional)"
+            sx={{ mb: 1.5 }}
+          />
+          {hasInsurance && (
+            <Grid container spacing={2} mb={2}>
+              <Grid item xs={12} sm={3}>
+                <TextField
+                  size="small"
+                  fullWidth
+                  label="Insurance Provider"
+                  value={insuranceProvider}
+                  onChange={(e) => setInsuranceProvider(e.target.value)}
+                />
+              </Grid>
+              <Grid item xs={12} sm={3}>
+                <TextField
+                  size="small"
+                  fullWidth
+                  label="Policy Number"
+                  value={policyNumber}
+                  onChange={(e) => setPolicyNumber(e.target.value)}
+                />
+              </Grid>
+              <Grid item xs={12} sm={3}>
+                <TextField
+                  size="small"
+                  fullWidth
+                  type="number"
+                  label="Insurance-Approved Amount (₹)"
+                  value={approvedAmount}
+                  onChange={(e) => setApprovedAmount(Math.max(0, Number(e.target.value)))}
+                  inputProps={{ min: 0, max: totalBill, step: '0.01' }}
+                />
+              </Grid>
+              <Grid item xs={12} sm={3}>
+                <TextField
+                  size="small"
+                  fullWidth
+                  label="Claim Reference (Optional)"
+                  value={claimReference}
+                  onChange={(e) => setClaimReference(e.target.value)}
+                />
+              </Grid>
+            </Grid>
+          )}
+
+          {/* Payment Information & Totals */}
+          <Grid container spacing={2} alignItems="center">
+            <Grid item xs={12} sm={3}>
+              <TextField
+                select
+                size="small"
+                fullWidth
+                label="Payment Method"
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value)}
+              >
+                <MenuItem value="CASH">Cash</MenuItem>
+                <MenuItem value="UPI">UPI</MenuItem>
+                <MenuItem value="CARD">Card</MenuItem>
+                {hasInsurance && <MenuItem value="INSURANCE">Cashless Insurance</MenuItem>}
+              </TextField>
+            </Grid>
+            <Grid item xs={12} sm={3}>
+              <TextField
+                select
+                size="small"
+                fullWidth
+                label="Payment Status"
+                value={paymentStatus}
+                onChange={(e) => setPaymentStatus(e.target.value)}
+              >
+                <MenuItem value="PAID">PAID</MenuItem>
+                <MenuItem value="PARTIAL">PARTIAL</MenuItem>
+                <MenuItem value="PENDING">PENDING</MenuItem>
+              </TextField>
+            </Grid>
+            <Grid item xs={12} sm={3}>
+              <TextField
+                size="small"
+                fullWidth
+                label="Transaction Ref (Optional)"
+                value={transactionRef}
+                onChange={(e) => setTransactionRef(e.target.value)}
+              />
+            </Grid>
+            <Grid item xs={12} sm={3}>
+              <Paper variant="outlined" sx={{ p: 1.5, borderColor: 'primary.main' }}>
+                <Typography variant="caption" color="text.secondary" display="block">
+                  Total: <strong>₹{totalBill.toLocaleString()}</strong> {hasInsurance ? `• Insurer: ₹${effectiveApproved.toLocaleString()}` : ''}
+                </Typography>
+                <Typography variant="subtitle1" fontWeight="800" color="primary">
+                  Patient Payable: ₹{patientPayable.toLocaleString()}
+                </Typography>
+              </Paper>
+            </Grid>
+          </Grid>
+
+          <Box display="flex" gap={1.5} justifyContent="flex-end" mt={2.5}>
+            {lastGeneratedBill && (
+              <Button variant="outlined" startIcon={<PrintIcon />} onClick={() => setPrintBill(lastGeneratedBill)}>
+                Print Bill ({lastGeneratedBill.bill_number})
+              </Button>
+            )}
+            <Button type="submit" variant="contained" disabled={savingBill || items.length === 0}>
+              {savingBill ? 'Saving Bill...' : 'Save Bill'}
+            </Button>
+          </Box>
+        </CardContent>
+      </Card>
+
+      {/* SECTION 2: Insurance Details */}
+      <Card variant="outlined" sx={{ mb: 3 }}>
+        <CardContent>
+          <Typography variant="h6" fontWeight="700" gutterBottom>
+            2. Insurance Details
+          </Typography>
+          <Divider sx={{ mb: 2 }} />
+          <Grid container spacing={2}>
+            <Grid item xs={6} sm={3}>
+              <Typography variant="caption" color="text.secondary">PATIENT</Typography>
+              <Typography variant="body2" fontWeight="700">
+                {patientDetails ? `${patientDetails.first_name} ${patientDetails.last_name}` : '—'}
+              </Typography>
+            </Grid>
+            <Grid item xs={6} sm={3}>
+              <Typography variant="caption" color="text.secondary">INSURANCE PROVIDER</Typography>
+              <Typography variant="body2">
+                {latestInsuredBill?.insurance_provider || patientDetails?.insurance_provider || 'No Insurance Recorded'}
+              </Typography>
+            </Grid>
+            <Grid item xs={6} sm={3}>
+              <Typography variant="caption" color="text.secondary">POLICY NUMBER</Typography>
+              <Typography variant="body2">
+                {maskFinancials ? '****' : (latestInsuredBill?.policy_number || patientDetails?.policy_number || '—')}
+              </Typography>
+            </Grid>
+            <Grid item xs={6} sm={3}>
+              <Typography variant="caption" color="text.secondary">LATEST CLAIM / PAYMENT STATUS</Typography>
+              <Typography variant="body2" fontWeight="600">
+                {latestInsuredBill ? `${latestInsuredBill.claim_status} • ${latestInsuredBill.payment_status}` : 'N/A'}
+              </Typography>
+            </Grid>
+            {latestInsuredBill && (
+              <>
+                <Grid item xs={4}>
+                  <Typography variant="caption" color="text.secondary">APPROVED AMOUNT</Typography>
+                  <Typography variant="body2" fontWeight="700" color="success.main">
+                    {formatMoney(latestInsuredBill.approved_amount, maskFinancials)}
+                  </Typography>
+                </Grid>
+                <Grid item xs={4}>
+                  <Typography variant="caption" color="text.secondary">PATIENT PAYABLE</Typography>
+                  <Typography variant="body2" fontWeight="700" color="primary.main">
+                    {formatMoney(latestInsuredBill.patient_payable, maskFinancials)}
+                  </Typography>
+                </Grid>
+                <Grid item xs={4}>
+                  <Typography variant="caption" color="text.secondary">CLAIM REFERENCE</Typography>
+                  <Typography variant="body2">{latestInsuredBill.claim_reference || '—'}</Typography>
+                </Grid>
+              </>
+            )}
           </Grid>
         </CardContent>
       </Card>
 
-      {/* Patient Insurance & Claim-Relevant Clinical Context Banner */}
-      {patientDetails && (
-        <Card variant="outlined" sx={{ mb: 3, bgcolor: 'action.hover' }}>
-          <CardContent>
-            <Typography variant="subtitle2" fontWeight="700" color="primary" gutterBottom>
-              PATIENT CLAIM CONTEXT SUMMARY
-            </Typography>
-            <Grid container spacing={2}>
-              <Grid item xs={12} sm={3}>
-                <Typography variant="caption" color="text.secondary" fontWeight="700">PATIENT NAME</Typography>
-                <Typography variant="body2" fontWeight="600">{patientDetails.first_name} {patientDetails.last_name}</Typography>
-              </Grid>
-              <Grid item xs={12} sm={3}>
-                <Typography variant="caption" color="text.secondary" fontWeight="700">INSURANCE PROVIDER</Typography>
-                <Typography variant="body2">{patientDetails.insurance_provider || 'N/A'}</Typography>
-              </Grid>
-              <Grid item xs={12} sm={3}>
-                <Typography variant="caption" color="text.secondary" fontWeight="700">DIAGNOSIS (CLAIM RELEVANT)</Typography>
-                <Typography variant="body2">{clinicalRecord?.disease || 'Standard Consultation / Checkup'}</Typography>
-              </Grid>
-              <Grid item xs={12} sm={3}>
-                <Typography variant="caption" color="text.secondary" fontWeight="700">PROCEDURE / TREATMENT</Typography>
-                <Typography variant="body2">{clinicalRecord?.treatment_plan || 'Outpatient Treatment'}</Typography>
-              </Grid>
-            </Grid>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Interactive Billing Calculation Workbench */}
-      <Grid container spacing={3}>
-        <Grid item xs={12} md={8}>
-          <Card variant="outlined">
-            <CardContent>
-              <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
-                <Typography variant="h6" fontWeight="700">
-                  Itemized Hospital Charges & Services
-                </Typography>
-                <Button startIcon={<AddCircleIcon />} onClick={handleAddItem} size="small" variant="outlined">
-                  Add Item
-                </Button>
-              </Box>
-              <Divider sx={{ mb: 2 }} />
-
-              <TableContainer component={Paper} variant="outlined" sx={{ mb: 2 }}>
-                <Table size="small">
-                  <TableHead sx={{ bgcolor: 'action.hover' }}>
-                    <TableRow>
-                      <TableCell fontWeight="700">Service / Item Description</TableCell>
-                      <TableCell fontWeight="700" width="100">Quantity</TableCell>
-                      <TableCell fontWeight="700" width="130">Unit Price (₹)</TableCell>
-                      <TableCell align="right" fontWeight="700" width="130">Item Amount (₹)</TableCell>
-                      <TableCell width="60" align="center">Action</TableCell>
+      {/* SECTION 3: Bill History */}
+      <Card variant="outlined">
+        <CardContent>
+          <Typography variant="h6" fontWeight="700" gutterBottom>
+            3. Bill History ({billingHistory.length})
+          </Typography>
+          <Divider sx={{ mb: 2 }} />
+          {billingHistory.length === 0 ? (
+            <Alert severity="info">No bills generated yet for this patient.</Alert>
+          ) : (
+            <TableContainer>
+              <Table size="small">
+                <TableHead sx={{ bgcolor: 'action.hover' }}>
+                  <TableRow>
+                    <TableCell><strong>Bill Number</strong></TableCell>
+                    <TableCell><strong>Patient</strong></TableCell>
+                    <TableCell><strong>Bill Date</strong></TableCell>
+                    <TableCell align="right"><strong>Total</strong></TableCell>
+                    <TableCell align="right"><strong>Insurance</strong></TableCell>
+                    <TableCell align="right"><strong>Patient Payable</strong></TableCell>
+                    <TableCell><strong>Payment Status</strong></TableCell>
+                    <TableCell align="right"><strong>Actions</strong></TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {billingHistory.map((st) => (
+                    <TableRow key={st.public_id} hover>
+                      <TableCell sx={{ fontFamily: 'monospace', fontWeight: 700 }}>{st.bill_number}</TableCell>
+                      <TableCell>{st.patient_name}</TableCell>
+                      <TableCell>{st.created_at ? new Date(st.created_at).toLocaleDateString() : '—'}</TableCell>
+                      <TableCell align="right">{formatMoney(st.total_bill, maskFinancials)}</TableCell>
+                      <TableCell align="right">{formatMoney(st.approved_amount, maskFinancials)}</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 700 }}>{formatMoney(st.patient_payable, maskFinancials)}</TableCell>
+                      <TableCell>
+                        <TextField
+                          select
+                          size="small"
+                          value={st.payment_status || 'PENDING'}
+                          onChange={(e) => handleUpdatePaymentStatus(st.public_id, e.target.value)}
+                          sx={{ minWidth: 110 }}
+                        >
+                          <MenuItem value="PAID">PAID</MenuItem>
+                          <MenuItem value="PARTIAL">PARTIAL</MenuItem>
+                          <MenuItem value="PENDING">PENDING</MenuItem>
+                        </TextField>
+                      </TableCell>
+                      <TableCell align="right">
+                        <Box display="flex" gap={1} justifyContent="flex-end">
+                          <Button size="small" variant="outlined" onClick={() => setPrintBill(st)}>
+                            View Bill
+                          </Button>
+                          <Button size="small" variant="contained" startIcon={<PrintIcon />} onClick={() => setPrintBill(st)}>
+                            Print Bill
+                          </Button>
+                        </Box>
+                      </TableCell>
                     </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {items.map((item, index) => {
-                      const itemAmount = Number(item.quantity || 0) * Number(item.unit_price || 0);
-                      return (
-                        <TableRow key={index}>
-                          <TableCell>
-                            <TextField
-                              size="small"
-                              fullWidth
-                              value={item.item_name}
-                              onChange={(e) => handleItemChange(index, 'item_name', e.target.value)}
-                              placeholder="e.g. Room charges, Lab test..."
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <TextField
-                              size="small"
-                              type="number"
-                              value={item.quantity}
-                              onChange={(e) => handleItemChange(index, 'quantity', e.target.value)}
-                              inputProps={{ min: 1 }}
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <TextField
-                              size="small"
-                              type="number"
-                              value={item.unit_price}
-                              onChange={(e) => handleItemChange(index, 'unit_price', e.target.value)}
-                              inputProps={{ min: 0 }}
-                            />
-                          </TableCell>
-                          <TableCell align="right">
-                            <Typography variant="body2" fontWeight="700">
-                              ₹{itemAmount.toLocaleString()}
-                            </Typography>
-                          </TableCell>
-                          <TableCell align="center">
-                            <IconButton size="small" color="error" onClick={() => handleRemoveItem(index)}>
-                              <DeleteIcon fontSize="small" />
-                            </IconButton>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </TableContainer>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          )}
+        </CardContent>
+      </Card>
 
-              <TextField
-                fullWidth
-                multiline
-                rows={2}
-                label="Claim Notes / Remarks"
-                value={claimNotes}
-                onChange={(e) => setClaimNotes(e.target.value)}
-                placeholder="Optional notes regarding claim evaluation..."
-              />
-            </CardContent>
-          </Card>
-        </Grid>
-
-        {/* Total & Final Payable Calculator Card */}
-        <Grid item xs={12} md={4}>
-          <Card variant="outlined" sx={{ bgcolor: 'primary.50' }}>
-            <CardContent>
-              <Typography variant="h6" fontWeight="700" gutterBottom display="flex" alignItems="center" gap={1}>
-                <CalculateIcon color="primary" /> Billing & Claim Summary
-              </Typography>
-              <Divider sx={{ my: 2 }} />
-
-              <Box display="flex" justifyContent="space-between" mb={1.5}>
-                <Typography variant="body2" color="text.secondary">TOTAL HOSPITAL BILL:</Typography>
-                <Typography variant="h6" fontWeight="700">₹{totalBill.toLocaleString()}</Typography>
-              </Box>
-
-              <Box mb={2}>
-                <Typography variant="caption" color="text.secondary" fontWeight="700" display="block" mb={0.5}>
-                  APPROVED INSURANCE COVERAGE (₹):
-                </Typography>
-                <TextField
-                  fullWidth
-                  type="number"
-                  size="small"
-                  value={approvedAmount}
-                  onChange={(e) => setApprovedAmount(Math.max(0, Number(e.target.value)))}
-                  inputProps={{ min: 0 }}
-                />
-              </Box>
-
-              <Divider sx={{ my: 2 }} />
-
-              <Paper variant="outlined" sx={{ p: 2, bgcolor: 'background.paper', borderColor: 'primary.main' }}>
-                <Typography variant="caption" color="text.secondary" fontWeight="700">
-                  FINAL PATIENT PAYABLE AMOUNT:
-                </Typography>
-                <Typography variant="h4" fontWeight="800" color="primary">
-                  ₹{patientPayable.toLocaleString()}
-                </Typography>
-                <Typography variant="caption" color="text.secondary" display="block">
-                  Calculation: ₹{totalBill.toLocaleString()} (Total) - ₹{Number(approvedAmount).toLocaleString()} (Approved) = ₹{patientPayable.toLocaleString()}
-                </Typography>
-              </Paper>
-
-              <Button
-                fullWidth
-                variant="contained"
-                color="primary"
-                size="large"
-                sx={{ mt: 3, py: 1.5, fontWeight: '700' }}
-                onClick={handleSaveClaim}
-                disabled={saving || items.length === 0}
-              >
-                {saving ? 'Processing Claim...' : 'Save & Record Insurance Claim'}
-              </Button>
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
-
-      {/* Generated Billing Statements History */}
-      <Box mt={4}>
-        <Typography variant="h6" fontWeight="700" mb={2}>
-          Generated Billing & Claim Statements History ({billingHistory.length})
-        </Typography>
-
-        {billingHistory.length === 0 ? (
-          <Alert severity="info">No billing statements generated yet for this patient.</Alert>
-        ) : (
-          billingHistory.map((statement) => (
-            <Card key={statement.public_id} variant="outlined" sx={{ mb: 2 }}>
-              <CardContent>
-                <Box display="flex" justifyContent="space-between" alignItems="center" mb={1}>
-                  <Typography variant="subtitle1" fontWeight="700">
-                    Statement #{statement.public_id.substring(0, 8)}
-                  </Typography>
-                  <Chip label={statement.claim_status} color="success" size="small" />
-                </Box>
-                <Typography variant="caption" color="text.secondary" display="block" mb={2}>
-                  Generated on {new Date(statement.created_at).toLocaleString()} • Policy #{statement.policy_number} ({statement.insurance_provider})
-                </Typography>
-
-                <Grid container spacing={2}>
-                  <Grid item xs={4}>
-                    <Typography variant="caption" color="text.secondary">TOTAL BILL</Typography>
-                    <Typography variant="subtitle2" fontWeight="700">₹{statement.total_bill?.toLocaleString()}</Typography>
-                  </Grid>
-                  <Grid item xs={4}>
-                    <Typography variant="caption" color="text.secondary">INSURANCE COVERED</Typography>
-                    <Typography variant="subtitle2" fontWeight="700" color="success.main">₹{statement.approved_amount?.toLocaleString()}</Typography>
-                  </Grid>
-                  <Grid item xs={4}>
-                    <Typography variant="caption" color="text.secondary">PATIENT PAYABLE</Typography>
-                    <Typography variant="subtitle2" fontWeight="700" color="primary.main">₹{statement.patient_payable?.toLocaleString()}</Typography>
-                  </Grid>
-                </Grid>
-              </CardContent>
-            </Card>
-          ))
-        )}
-      </Box>
+      <PrintableBillModal bill={printBill} open={Boolean(printBill)} onClose={() => setPrintBill(null)} />
     </Box>
   );
 };

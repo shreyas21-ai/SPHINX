@@ -104,10 +104,18 @@ def test_doctor_unassigned_patient_accessible_with_emergency_purpose(client, app
     with app.app_context():
         doc1_token = create_access_token(identity=str(doctor_setup['doc1_id']))
 
-    # Access unassigned patient with EMERGENCY purpose -> allowed (200 OK) + Audited
+    # Activate Emergency Break-Glass Access for unassigned patient
+    act = client.post(
+        '/api/v1/emergency-access/activate',
+        json={'patient_public_id': doctor_setup['unassigned_pat_public_id']},
+        headers={'Authorization': f'Bearer {doc1_token}'}
+    )
+    assert act.status_code == 201
+
+    # Access unassigned patient with active Break-Glass grant -> allowed (200 OK) + Audited
     res = client.get(
         f"/api/v1/patients/{doctor_setup['unassigned_pat_public_id']}",
-        headers={'Authorization': f'Bearer {doc1_token}', 'X-Access-Purpose': 'EMERGENCY'}
+        headers={'Authorization': f'Bearer {doc1_token}'}
     )
     assert res.status_code == 200
 
@@ -194,3 +202,152 @@ def test_doctor_hmac_exact_and_substring_search(client, app, doctor_setup):
     sub_data = res_sub.get_json()['data']
     assert sub_data['total_matching_medical_records'] >= 1
     assert sub_data['search_telemetry']['full_db_scanned'] is False
+
+
+def test_doctor_unauthorized_purpose_rejected(client, app, doctor_setup):
+    """Verifies that normal access does not require purpose headers and RBAC/patient scope remains enforced."""
+    with app.app_context():
+        doc1_token = create_access_token(identity=str(doctor_setup['doc1_id']))
+
+    # Doctor search works without any X-Access-Purpose header
+    res_search = client.post(
+        '/api/v1/search',
+        json={'query': 'Diabetes', 'field_name': 'disease', 'search_type': 'SUBSTRING'},
+        headers={'Authorization': f'Bearer {doc1_token}'}
+    )
+    assert res_search.status_code == 200
+
+    # Doctor patient directory works without any X-Access-Purpose header
+    res_pat = client.get(
+        '/api/v1/patients',
+        headers={'Authorization': f'Bearer {doc1_token}'}
+    )
+    assert res_pat.status_code == 200
+
+
+def test_doctor_cross_doctor_appointment_security(client, app, doctor_setup):
+    """Verifies that Doctor 1 cannot view or alter Doctor 2's appointments."""
+    with app.app_context():
+        from datetime import datetime, timedelta, timezone
+        # Create an appointment assigned strictly to Doctor 2
+        apt_doc2 = Appointment(
+            patient_id=Patient.query.filter_by(public_id=doctor_setup['assigned_pat_public_id']).first().id,
+            doctor_id=doctor_setup['doc2_id'],
+            appointment_date=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=2),
+            status=Appointment.STATUS_SCHEDULED,
+            reason="Doc2 Consultation"
+        )
+        db.session.add(apt_doc2)
+        db.session.commit()
+        doc2_apt_public_id = apt_doc2.public_id
+
+        doc1_token = create_access_token(identity=str(doctor_setup['doc1_id']))
+        doc2_token = create_access_token(identity=str(doctor_setup['doc2_id']))
+
+    # Doctor 1 attempts to view Doctor 2's appointment -> 403 Forbidden
+    res_view = client.get(
+        f'/api/v1/appointments/{doc2_apt_public_id}',
+        headers={'Authorization': f'Bearer {doc1_token}'}
+    )
+    assert res_view.status_code == 403
+
+    # Doctor 2 can view their own appointment -> 200 OK
+    res_view_own = client.get(
+        f'/api/v1/appointments/{doc2_apt_public_id}',
+        headers={'Authorization': f'Bearer {doc2_token}'}
+    )
+    assert res_view_own.status_code == 200
+
+    # Doctor 1 attempts to update Doctor 2's appointment status -> 403 Forbidden
+    res_update = client.patch(
+        f'/api/v1/appointments/{doc2_apt_public_id}/status',
+        json={'status': Appointment.STATUS_COMPLETED},
+        headers={'Authorization': f'Bearer {doc1_token}'}
+    )
+    assert res_update.status_code == 403
+
+
+def test_appointment_status_transition_rules(client, app, doctor_setup):
+    """Verifies that invalid appointment status transitions are strictly rejected."""
+    with app.app_context():
+        from datetime import datetime, timedelta, timezone
+        # Create an appointment for Doctor 1
+        apt = Appointment(
+            patient_id=Patient.query.filter_by(public_id=doctor_setup['assigned_pat_public_id']).first().id,
+            doctor_id=doctor_setup['doc1_id'],
+            appointment_date=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1),
+            status=Appointment.STATUS_SCHEDULED,
+            reason="Transition Rules Test"
+        )
+        db.session.add(apt)
+        db.session.commit()
+        apt_public_id = apt.public_id
+
+        doc1_token = create_access_token(identity=str(doctor_setup['doc1_id']))
+
+    # 1. Invalid status string -> 400 Bad Request
+    res_invalid = client.patch(
+        f'/api/v1/appointments/{apt_public_id}/status',
+        json={'status': 'UNKNOWN_STATUS'},
+        headers={'Authorization': f'Bearer {doc1_token}'}
+    )
+    assert res_invalid.status_code == 400
+
+    # 2. Complete appointment -> 200 OK
+    res_comp = client.patch(
+        f'/api/v1/appointments/{apt_public_id}/status',
+        json={'status': Appointment.STATUS_COMPLETED},
+        headers={'Authorization': f'Bearer {doc1_token}'}
+    )
+    assert res_comp.status_code == 200
+    assert res_comp.get_json()['data']['status'] == Appointment.STATUS_COMPLETED
+
+    # 3. Transition from COMPLETED to CANCELLED -> rejected (400)
+    res_cancel_after_complete = client.patch(
+        f'/api/v1/appointments/{apt_public_id}/status',
+        json={'status': Appointment.STATUS_CANCELLED},
+        headers={'Authorization': f'Bearer {doc1_token}'}
+    )
+    assert res_cancel_after_complete.status_code == 400
+    assert 'Completed appointments cannot be cancelled' in res_cancel_after_complete.get_json()['message']
+
+    # 4. Create another appointment and cancel it
+    with app.app_context():
+        apt_cancelled = Appointment(
+            patient_id=Patient.query.filter_by(public_id=doctor_setup['assigned_pat_public_id']).first().id,
+            doctor_id=doctor_setup['doc1_id'],
+            appointment_date=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1),
+            status=Appointment.STATUS_CANCELLED,
+            reason="Cancelled Appointment"
+        )
+        db.session.add(apt_cancelled)
+        db.session.commit()
+        cancelled_id = apt_cancelled.public_id
+
+    # 5. Transition from CANCELLED to COMPLETED -> rejected (400)
+    res_comp_after_cancel = client.patch(
+        f'/api/v1/appointments/{cancelled_id}/status',
+        json={'status': Appointment.STATUS_COMPLETED},
+        headers={'Authorization': f'Bearer {doc1_token}'}
+    )
+    assert res_comp_after_cancel.status_code == 400
+    assert 'Cancelled appointments cannot be marked as completed' in res_comp_after_cancel.get_json()['message']
+
+
+def test_doctor_cannot_view_admin_alerts(client, app, doctor_setup):
+    """Verifies that DOCTOR cannot view ADMIN security alerts."""
+    with app.app_context():
+        doc1_token = create_access_token(identity=str(doctor_setup['doc1_id']))
+
+    res = client.get('/api/v1/dashboard/alerts', headers={'Authorization': f'Bearer {doc1_token}'})
+    assert res.status_code == 403
+
+
+def test_doctor_cannot_view_full_audit_trail(client, app, doctor_setup):
+    """Verifies that DOCTOR cannot view the full audit logs."""
+    with app.app_context():
+        doc1_token = create_access_token(identity=str(doctor_setup['doc1_id']))
+
+    res = client.get('/api/v1/audit/logs', headers={'Authorization': f'Bearer {doc1_token}'})
+    assert res.status_code == 403
+

@@ -4,9 +4,9 @@ from marshmallow import Schema, fields, validate
 class AppointmentCreateSchema(Schema):
     patient_public_id = fields.Str(required=True)
     doctor_public_id = fields.Str(required=True)
-    nurse_public_id = fields.Str(required=False)
+    nurse_public_id = fields.Str(required=False, allow_none=True)
     appointment_date = fields.DateTime(required=True)
-    reason = fields.Str(required=False, validate=validate.Length(max=255))
+    reason = fields.Str(required=False, allow_none=True, validate=validate.Length(max=255))
 
 
 class AppointmentResponseSchema(Schema):

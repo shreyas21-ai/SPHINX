@@ -10,7 +10,7 @@ dashboard_bp = Blueprint('dashboard', __name__, url_prefix='/api/v1/dashboard')
 
 @dashboard_bp.route('/stats', methods=['GET'])
 @jwt_required()
-@roles_allowed(Role.ADMIN, Role.DOCTOR, Role.NURSE, Role.RECEPTIONIST, Role.INSURANCE_OFFICER)
+@roles_allowed(Role.ADMIN, Role.DOCTOR, Role.NURSE, Role.RECEPTIONIST)
 def get_dashboard_stats():
     user_id = int(get_jwt_identity())
     user = UserRepository.get_by_id(user_id)

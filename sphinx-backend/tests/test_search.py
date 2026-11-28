@@ -131,16 +131,16 @@ def test_patient_with_no_medical_records_search(app, doctor_user, doctor_token, 
         pat = PatientService.create_patient({
             'first_name': 'Suresh',
             'last_name': 'Verma',
-            'blood_group': 'AB+'
+            'blood_group': 'AB+',
+            'assigned_doctor_public_id': doctor_user.public_id
         })
 
-        # Assign patient to doctor_user via medical record creation or emergency purpose
-        headers = {'Authorization': f'Bearer {doctor_token}', 'X-Access-Purpose': 'EMERGENCY'}
+        # Doctor searches assigned patient with no medical records (no purpose header required)
+        headers = {'Authorization': f'Bearer {doctor_token}'}
         res = client.post('/api/v1/search', headers=headers, json={
             'query': 'Suresh',
             'field_name': 'name',
-            'search_type': 'SUBSTRING',
-            'purpose': 'EMERGENCY'
+            'search_type': 'SUBSTRING'
         })
         assert res.status_code == 200
         data = res.get_json()['data']
@@ -165,29 +165,117 @@ def test_doctor_patient_name_search_authorization(app, doctor_user, doctor_token
             'blood_group': 'O-'
         })
 
-        # Doctor 1 searches for unassigned patient with TREATMENT purpose -> filtered out (0 results)
-        headers = {'Authorization': f'Bearer {doctor_token}', 'X-Access-Purpose': 'TREATMENT'}
+        # Doctor 1 searches for unassigned patient -> filtered out (0 results)
+        headers = {'Authorization': f'Bearer {doctor_token}'}
         res = client.post('/api/v1/search', headers=headers, json={
             'query': 'UnassignedName',
             'field_name': 'name',
-            'search_type': 'SUBSTRING',
-            'purpose': 'TREATMENT'
+            'search_type': 'SUBSTRING'
         })
         assert res.status_code == 200
         data = res.get_json()['data']
         matching_pub_ids = [p['public_id'] for p in data['patients']]
         assert unassigned_pat['public_id'] not in matching_pub_ids
 
-        # Doctor 1 searches for unassigned patient with EMERGENCY purpose -> allowed
-        headers_emerg = {'Authorization': f'Bearer {doctor_token}', 'X-Access-Purpose': 'EMERGENCY'}
-        res_emerg = client.post('/api/v1/search', headers=headers_emerg, json={
+        # Doctor 1 activates Emergency Break-Glass Access for unassigned_pat -> allowed
+        act_res = client.post(
+            '/api/v1/emergency-access/activate',
+            json={'patient_public_id': unassigned_pat['public_id']},
+            headers=headers
+        )
+        assert act_res.status_code == 201
+
+        res_emerg = client.post('/api/v1/search', headers=headers, json={
             'query': 'UnassignedName',
             'field_name': 'name',
-            'search_type': 'SUBSTRING',
-            'purpose': 'EMERGENCY'
+            'search_type': 'SUBSTRING'
         })
         assert res_emerg.status_code == 200
         data_emerg = res_emerg.get_json()['data']
         matching_pub_ids_emerg = [p['public_id'] for p in data_emerg['patients']]
         assert unassigned_pat['public_id'] in matching_pub_ids_emerg
+
+
+def test_multi_keyword_boolean_and_search(app, doctor_user, doctor_token, client):
+    """
+    Verifies Boolean AND search:
+    Only records matching ALL query keywords are returned in the result set.
+    """
+    with app.app_context():
+        pat_both = PatientService.create_patient({
+            'first_name': 'Kavita',
+            'last_name': 'Sharma',
+            'blood_group': 'B+'
+        })
+        rec_both = MedicalRecordService.create_record({
+            'patient_public_id': pat_both['public_id'],
+            'disease': 'Type 2 Diabetes Mellitus',
+            'diagnosis': 'Hypertension with elevated blood pressure',
+            'doctor_notes': 'Manage both conditions with combined therapy'
+        }, doctor_id=doctor_user.id)
+
+        pat_diab_only = PatientService.create_patient({
+            'first_name': 'Vikram',
+            'last_name': 'Rathore',
+            'blood_group': 'A+'
+        })
+        rec_diab_only = MedicalRecordService.create_record({
+            'patient_public_id': pat_diab_only['public_id'],
+            'disease': 'Diabetes Mellitus Type 1',
+            'diagnosis': 'Insulin dependent',
+            'doctor_notes': 'Insulin titration needed'
+        }, doctor_id=doctor_user.id)
+
+        headers = {'Authorization': f'Bearer {doctor_token}', 'X-Access-Purpose': 'TREATMENT'}
+
+        # Boolean AND search across multiple terms
+        res = client.post('/api/v1/search', headers=headers, json={
+            'query': 'Diabetes AND Hypertension',
+            'boolean_op': 'AND',
+            'search_type': 'SUBSTRING',
+            'purpose': 'TREATMENT'
+        })
+        assert res.status_code == 200
+        data = res.get_json()['data']
+
+        matched_rec_ids = [r['public_id'] for r in data['medical_records']]
+        # Patient with BOTH Diabetes and Hypertension must be present
+        assert rec_both['public_id'] in matched_rec_ids
+        # Patient with ONLY Diabetes must NOT be present under Boolean AND
+        assert rec_diab_only['public_id'] not in matched_rec_ids
+
+        # Verify telemetry reflects Boolean AND
+        assert data['search_telemetry']['boolean_operator'] == 'AND'
+        assert 'Diabetes' in data['search_telemetry']['terms_evaluated']
+        assert 'Hypertension' in data['search_telemetry']['terms_evaluated']
+
+
+def test_cryptographic_ranked_retrieval(app, doctor_user, doctor_token, client):
+    """
+    Verifies that search results are ranked by cryptographic relevance score
+    (exact match + higher token frequency yielding higher relevance score).
+    """
+    with app.app_context():
+        headers = {'Authorization': f'Bearer {doctor_token}', 'X-Access-Purpose': 'TREATMENT'}
+
+        res = client.post('/api/v1/search', headers=headers, json={
+            'query': 'Diabetes',
+            'search_type': 'SUBSTRING',
+            'purpose': 'TREATMENT'
+        })
+        assert res.status_code == 200
+        data = res.get_json()['data']
+        records = data['medical_records']
+        assert len(records) > 0
+
+        # Verify every record carries a relevance_score
+        for r in records:
+            assert 'relevance_score' in r
+            assert isinstance(r['relevance_score'], (int, float))
+
+        # Verify records are returned in descending order of relevance_score
+        scores = [r['relevance_score'] for r in records]
+        assert scores == sorted(scores, reverse=True)
+        assert data['search_telemetry']['ranked_by'] == 'CRYPTOGRAPHIC_RELEVANCE'
+
 

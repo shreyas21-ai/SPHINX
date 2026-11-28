@@ -46,29 +46,54 @@ class DashboardService:
                 'upcoming_appointments': nurse_appointments[:5]
             }
 
-        if role_name == Role.INSURANCE_OFFICER:
+        if role_name == Role.RECEPTIONIST:
             total_patients = PatientRepository.count()
+            today_appointments_count = AppointmentRepository.count_today_appointments()
+            upcoming_appointments_count = AppointmentRepository.count_upcoming_appointments()
+            today_appointments = AppointmentRepository.get_today_appointments()
+            formatted_today = [AppointmentService.format_appointment(a) for a in today_appointments]
+            upcoming_appointments = AppointmentRepository.get_upcoming_appointments(5)
+            formatted_upcoming = [AppointmentService.format_appointment(a) for a in upcoming_appointments]
+
             from app.models.billing import BillingRecord
-            total_claims = BillingRecord.query.count()
-            total_bill_amount = db.session.query(db.func.sum(BillingRecord.total_bill)).scalar() or 0.0
-            approved_amount = db.session.query(db.func.sum(BillingRecord.approved_amount)).scalar() or 0.0
-            patient_payable = db.session.query(db.func.sum(BillingRecord.patient_payable)).scalar() or 0.0
+            from app.services.billing_service import BillingService
+            all_claims = BillingRecord.query.all()
+            total_claims = len(all_claims)
+            total_bill_amount = 0.0
+            approved_amount = 0.0
+            patient_payable = 0.0
+            for c in all_claims:
+                amts = BillingService.get_decrypted_amounts(c)
+                total_bill_amount += amts['total_bill']
+                approved_amount += amts['approved_amount']
+                patient_payable += amts['patient_payable']
+            recent_claims = BillingRecord.query.order_by(BillingRecord.created_at.desc()).limit(10).all()
+            formatted_recent_claims = [
+                BillingService.format_billing_record(c, c.patient.public_id if c.patient else '')
+                for c in recent_claims
+            ]
 
             return {
-                'role': Role.INSURANCE_OFFICER,
+                'role': Role.RECEPTIONIST,
                 'statistics': {
                     'patient_count': total_patients,
+                    'today_appointments': today_appointments_count,
+                    'upcoming_appointments_count': upcoming_appointments_count,
                     'total_claims': total_claims,
                     'total_bill_amount': float(total_bill_amount),
                     'approved_amount': float(approved_amount),
-                    'patient_payable': float(patient_payable)
-                }
+                    'patient_payable': float(patient_payable),
+                },
+                'today_appointments': formatted_today,
+                'upcoming_appointments': formatted_upcoming,
+                'recent_claims': formatted_recent_claims,
             }
 
         # Default / Admin Hospital-wide Stats
         total_patients = PatientRepository.count()
         total_doctors = UserRepository.count_doctors()
         today_appointments = AppointmentRepository.count_today_appointments()
+        upcoming_appointments = AppointmentRepository.count_upcoming_appointments()
         today_searches = AuditRepository.count_today_searches()
         audit_summary = AuditRepository.get_audit_summary()
 
@@ -78,6 +103,7 @@ class DashboardService:
                 'patient_count': total_patients,
                 'doctor_count': total_doctors,
                 'today_appointments': today_appointments,
+                'upcoming_appointments': upcoming_appointments,
                 'today_searches': today_searches
             },
             'audit_summary': audit_summary

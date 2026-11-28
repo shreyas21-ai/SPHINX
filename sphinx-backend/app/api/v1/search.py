@@ -14,18 +14,19 @@ search_schema = SearchQuerySchema()
 @search_bp.route('', methods=['POST'])
 @jwt_required()
 @roles_allowed(Role.DOCTOR, Role.NURSE)
-@audit_log(action='SEARCHABLE_ENCRYPTION_QUERY', require_purpose=True)
+@audit_log(action='SEARCHABLE_ENCRYPTION_QUERY')
 def execute_search():
     """
     Executes blind HMAC searchable encryption lookup across encrypted database.
     Does NOT decrypt non-matching database entries.
-    Requires purpose header X-Access-Purpose or json field.
+    Uses standard role-based and patient-level authorization (plus any active Emergency Break-Glass grant).
     """
     user_id = int(get_jwt_identity())
     user = UserRepository.get_by_id(user_id)
     role_name = user.role.name if user and user.role else 'RECEPTIONIST'
 
     data = request.get_json() or {}
+
     errors = search_schema.validate(data)
     if errors:
         return jsonify({'status': 'error', 'errors': errors}), 400

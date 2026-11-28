@@ -56,7 +56,7 @@ class MedicalRecordService:
         return MedicalRecordService.decrypt_and_format_record(saved, role_name='DOCTOR')
 
     @staticmethod
-    def decrypt_and_format_record(record: MedicalRecord, role_name: str) -> Dict[str, Any]:
+    def decrypt_and_format_record(record: MedicalRecord, role_name: str, emergency_mode: bool = False) -> Dict[str, Any]:
         """Decrypts AES-256 fields and applies role-based privacy exposure rules."""
         patient = PatientRepository.get_by_id(record.patient_id)
         doctor = UserRepository.get_by_id(record.doctor_id)
@@ -64,6 +64,7 @@ class MedicalRecordService:
         raw_dict = {
             'public_id': record.public_id,
             'patient_public_id': patient.public_id if patient else None,
+            'doctor_name': f"Dr. {doctor.first_name} {doctor.last_name}" if doctor else 'Attending Clinician',
             'doctor_email': doctor.email if doctor else None,
             'disease': AESCipher.decrypt(record.disease_enc),
             'diagnosis': AESCipher.decrypt(record.diagnosis_enc),
@@ -78,7 +79,7 @@ class MedicalRecordService:
             'created_at': record.created_at.isoformat(),
             'updated_at': record.updated_at.isoformat()
         }
-        return PrivacyMasker.mask_medical_record(raw_dict, role_name)
+        return PrivacyMasker.mask_medical_record(raw_dict, role_name, emergency_mode=emergency_mode)
 
     @staticmethod
     def get_record_by_public_id(public_id: str, role_name: str, user_id: Optional[int] = None, purpose: Optional[str] = None) -> Dict[str, Any]:
@@ -86,13 +87,22 @@ class MedicalRecordService:
         if not record:
             raise NotFoundException("Medical record not found.")
 
-        # Enforce Doctor patient authorization scope
-        if role_name == Role.DOCTOR and user_id and (purpose or '').upper() != 'EMERGENCY':
+        emergency_grant = None
+        if role_name == Role.DOCTOR and user_id:
             authorized_patient_ids = PatientRepository.get_authorized_patient_ids_for_doctor(user_id)
             if record.patient_id not in authorized_patient_ids:
-                raise ForbiddenException("Doctor is not authorized to access this medical record.")
+                from app.services.emergency_access_service import EmergencyAccessService
+                emergency_grant = EmergencyAccessService.get_active_grant(int(user_id), record.patient_id)
+                if not emergency_grant:
+                    raise ForbiddenException("Doctor is not authorized to access this medical record.")
+        elif role_name == Role.NURSE and user_id:
+            from app.services.emergency_access_service import EmergencyAccessService
+            emergency_grant = EmergencyAccessService.get_active_grant(int(user_id), record.patient_id)
 
-        return MedicalRecordService.decrypt_and_format_record(record, role_name)
+        result = MedicalRecordService.decrypt_and_format_record(record, role_name, emergency_mode=bool(emergency_grant))
+        if emergency_grant:
+            result['emergency_access'] = emergency_grant.to_dict()
+        return result
 
     @staticmethod
     def get_patient_records(patient_public_id: str, role_name: str, user_id: Optional[int] = None, purpose: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -100,14 +110,20 @@ class MedicalRecordService:
         if not patient:
             raise NotFoundException("Patient not found.")
 
-        # Enforce Doctor patient authorization scope
-        if role_name == Role.DOCTOR and user_id and (purpose or '').upper() != 'EMERGENCY':
+        emergency_grant = None
+        if role_name == Role.DOCTOR and user_id:
             authorized_patient_ids = PatientRepository.get_authorized_patient_ids_for_doctor(user_id)
             if patient.id not in authorized_patient_ids:
-                raise ForbiddenException("Doctor is not authorized to access this patient's medical history.")
+                from app.services.emergency_access_service import EmergencyAccessService
+                emergency_grant = EmergencyAccessService.get_active_grant(int(user_id), patient.id)
+                if not emergency_grant:
+                    raise ForbiddenException("Doctor is not authorized to access this patient's medical history.")
+        elif role_name == Role.NURSE and user_id:
+            from app.services.emergency_access_service import EmergencyAccessService
+            emergency_grant = EmergencyAccessService.get_active_grant(int(user_id), patient.id)
 
         records = MedicalRecordRepository.get_by_patient_id(patient.id)
-        return [MedicalRecordService.decrypt_and_format_record(r, role_name) for r in records]
+        return [MedicalRecordService.decrypt_and_format_record(r, role_name, emergency_mode=bool(emergency_grant)) for r in records]
 
     @staticmethod
     def delete_record(public_id: str) -> None:

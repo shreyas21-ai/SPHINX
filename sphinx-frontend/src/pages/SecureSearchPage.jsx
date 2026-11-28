@@ -2,47 +2,58 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Card, CardContent, Typography, TextField, Button, MenuItem,
-  Grid, Chip, Alert, CircularProgress, Divider, Paper
+  Grid, Chip, Alert, CircularProgress, Divider, Paper,
+  Accordion, AccordionSummary, AccordionDetails, InputAdornment,
+  Tooltip
 } from '@mui/material';
 import LockSearchIcon from '@mui/icons-material/ManageSearch';
 import KeyIcon from '@mui/icons-material/Key';
-import SpeedIcon from '@mui/icons-material/Speed';
 import HistoryIcon from '@mui/icons-material/History';
 import ShieldIcon from '@mui/icons-material/Shield';
 import PersonIcon from '@mui/icons-material/Person';
+import TuneIcon from '@mui/icons-material/Tune';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import api from '../services/api';
-import { usePurpose } from '../contexts/PurposeContext';
 import { PrivacyAwareRecordView } from '../components/PrivacyAwareRecordView';
 
 export const SecureSearchPage = () => {
   const navigate = useNavigate();
-  const { purpose, requirePurposeConfirmation } = usePurpose();
 
+  // Search parameters
   const [query, setQuery] = useState('');
-  const [fieldName, setFieldName] = useState('disease');
-  const [searchType, setSearchType] = useState('SUBSTRING');
+  const [searchMode, setSearchMode] = useState('SMART'); // 'SMART' or 'ADVANCED'
+  const [fieldName, setFieldName] = useState('all');
+  const [searchType, setSearchType] = useState('SMART');
   const [bloodGroup, setBloodGroup] = useState('');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState(null);
   const [error, setError] = useState('');
 
   const [searchHistory, setSearchHistory] = useState([
-    { query: 'Diab', field: 'disease', type: 'SUBSTRING' },
-    { query: 'Rav', field: 'name', type: 'SUBSTRING' },
-    { query: 'Diabetes', field: 'disease', type: 'EXACT' },
+    { query: 'Diab', label: 'Diab', mode: 'SMART', field: 'all', type: 'SMART' },
+    { query: 'Diabetes', label: 'Diabetes', mode: 'SMART', field: 'all', type: 'SMART' },
+    { query: 'Rav', label: 'Rav', mode: 'SMART', field: 'all', type: 'SMART' },
+    { query: 'O+', label: 'O+', mode: 'SMART', field: 'all', type: 'SMART' },
+    { query: 'Hypertension', label: 'Hypertension', mode: 'SMART', field: 'all', type: 'SMART' },
   ]);
 
-  const executeSearch = async () => {
+  const executeSearch = async (overrideParams = {}) => {
     setError('');
     setLoading(true);
 
+    const activeQuery = overrideParams.query !== undefined ? overrideParams.query : query;
+    const activeSearchType = overrideParams.searchType || (searchMode === 'SMART' ? 'SMART' : searchType);
+    const activeFieldName = overrideParams.fieldName || (searchMode === 'SMART' ? 'all' : fieldName);
+    const activeBloodGroup = overrideParams.bloodGroup !== undefined ? overrideParams.bloodGroup : bloodGroup;
+
     try {
       const payload = {
-        query: query.trim(),
-        field_name: fieldName,
-        search_type: searchType,
-        blood_group: bloodGroup,
-        purpose: purpose || 'TREATMENT'
+        query: activeQuery.trim(),
+        field_name: activeFieldName,
+        search_type: activeSearchType,
+        blood_group: activeBloodGroup
       };
 
       const response = await api.post('/search', payload);
@@ -50,10 +61,17 @@ export const SecureSearchPage = () => {
         setResults(response.data.data);
 
         // Add to search history
-        if (query.trim()) {
+        if (activeQuery.trim()) {
+          const newHistoryItem = {
+            query: activeQuery.trim(),
+            label: `${activeQuery.trim()} (${activeSearchType})`,
+            mode: searchMode,
+            field: activeFieldName,
+            type: activeSearchType,
+          };
           setSearchHistory((prev) => [
-            { query: query.trim(), field: fieldName, type: searchType },
-            ...prev.filter(h => h.query !== query.trim()).slice(0, 4)
+            newHistoryItem,
+            ...prev.filter(h => h.query.toLowerCase() !== activeQuery.trim().toLowerCase()).slice(0, 5)
           ]);
         }
       }
@@ -65,172 +83,246 @@ export const SecureSearchPage = () => {
   };
 
   const handleSearchSubmit = (e) => {
-    e.preventDefault();
-    requirePurposeConfirmation(() => {
-      executeSearch();
-    });
+    e?.preventDefault();
+    if (!query.trim()) {
+      setError('Please enter a search query term.');
+      return;
+    }
+    executeSearch();
   };
 
   const handleViewPatient = (public_id) => {
-    requirePurposeConfirmation(() => {
-      navigate(`/patients/${public_id}`);
-    });
+    navigate(`/patients/${public_id}`);
   };
 
   const applyHistoryItem = (item) => {
     setQuery(item.query);
-    setFieldName(item.field);
-    setSearchType(item.type);
+    if (item.mode === 'ADVANCED') {
+      setSearchMode('ADVANCED');
+      setFieldName(item.field);
+      setSearchType(item.type);
+      setAdvancedOpen(true);
+    } else {
+      setSearchMode('SMART');
+      setFieldName('all');
+      setSearchType('SMART');
+    }
+    executeSearch({
+      query: item.query,
+      searchType: item.type,
+      fieldName: item.field
+    });
+  };
+
+  const handleResetSearch = () => {
+    setQuery('');
+    setSearchMode('SMART');
+    setFieldName('all');
+    setSearchType('SMART');
+    setBloodGroup('');
+    setResults(null);
+    setError('');
   };
 
   return (
     <Box>
       <Box display="flex" alignItems="center" gap={1.5} mb={3}>
-        <LockSearchIcon color="primary" sx={{ fontSize: 36 }} />
+        <LockSearchIcon color="primary" sx={{ fontSize: 38 }} />
         <Box>
           <Typography variant="h4" fontWeight="700">
-            Cryptographic Searchable Index Console
+            Cryptographic Search
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Search sensitive medical data over HMAC blind tokens without full-database decryption
+            Search authorized patient records securely.
           </Typography>
         </Box>
       </Box>
 
-      {/* Search Input Controls Card */}
+      {/* Main Search Bar Card */}
       <Card variant="outlined" sx={{ mb: 3 }}>
-        <CardContent>
+        <CardContent sx={{ p: 3 }}>
           <Box component="form" onSubmit={handleSearchSubmit}>
             <Grid container spacing={2} alignItems="center">
-              <Grid item xs={12} sm={4}>
+              <Grid item xs={12} md={advancedOpen ? 12 : 9}>
                 <TextField
-                  label="Search Query Term"
                   fullWidth
+                  variant="outlined"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="e.g. Diab, Diabetes, Rav, Penicillin"
+                  placeholder="Enter a condition, diagnosis, allergy, patient name, or blood group..."
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <LockSearchIcon color="primary" />
+                      </InputAdornment>
+                    ),
+                  }}
                 />
               </Grid>
 
-              <Grid item xs={12} sm={3}>
-                <TextField
-                  select
-                  label="Target Field"
-                  fullWidth
-                  value={fieldName}
-                  onChange={(e) => setFieldName(e.target.value)}
-                >
-                  <MenuItem value="disease">Disease / Condition</MenuItem>
-                  <MenuItem value="diagnosis">Clinical Diagnosis</MenuItem>
-                  <MenuItem value="allergies">Allergies</MenuItem>
-                  <MenuItem value="name">Patient Name</MenuItem>
-                  <MenuItem value="blood_group">Blood Group</MenuItem>
-                </TextField>
-              </Grid>
-
-              <Grid item xs={12} sm={3}>
-                <TextField
-                  select
-                  label="Index Query Type"
-                  fullWidth
-                  value={searchType}
-                  onChange={(e) => setSearchType(e.target.value)}
-                >
-                  <MenuItem value="SUBSTRING">Secure Substring (N-Gram HMAC)</MenuItem>
-                  <MenuItem value="EXACT">Exact Match (Deterministic HMAC)</MenuItem>
-                  <MenuItem value="MULTI_FIELD">Multi-Field Criteria</MenuItem>
-                </TextField>
-              </Grid>
-
-              <Grid item xs={12} sm={2}>
-                <Button
-                  type="submit"
-                  variant="contained"
-                  fullWidth
-                  size="large"
-                  disabled={loading}
-                  startIcon={loading ? <CircularProgress size={20} color="inherit" /> : <LockSearchIcon />}
-                  sx={{ py: 1.8 }}
-                >
-                  {loading ? 'Searching...' : 'Search'}
-                </Button>
-              </Grid>
-
-              {searchType === 'MULTI_FIELD' && (
-                <Grid item xs={12} sm={4}>
-                  <TextField
-                    label="Blood Group Filter"
-                    fullWidth
-                    value={bloodGroup}
-                    onChange={(e) => setBloodGroup(e.target.value)}
-                    placeholder="e.g. O+, A-, B+"
-                  />
+              {!advancedOpen && (
+                <Grid item xs={12} md={3} display="flex" gap={1}>
+                  <Button
+                    type="submit"
+                    variant="contained"
+                    size="large"
+                    disabled={loading}
+                    startIcon={loading ? <CircularProgress size={20} color="inherit" /> : <LockSearchIcon />}
+                    sx={{ flexGrow: 1, py: 1.8, fontWeight: 700 }}
+                  >
+                    {loading ? 'Searching...' : 'Search Records'}
+                  </Button>
+                  {query && (
+                    <Button variant="outlined" color="inherit" onClick={handleResetSearch} sx={{ px: 2 }}>
+                      Reset Filters
+                    </Button>
+                  )}
                 </Grid>
               )}
             </Grid>
+
+            {/* Collapsible Advanced Search Accordion */}
+            <Accordion
+              expanded={advancedOpen}
+              onChange={(_, expanded) => {
+                setAdvancedOpen(expanded);
+                if (expanded) {
+                  setSearchMode('ADVANCED');
+                } else {
+                  setSearchMode('SMART');
+                  setSearchType('SMART');
+                  setFieldName('all');
+                }
+              }}
+              sx={{
+                mt: 2,
+                boxShadow: 'none',
+                border: '1px solid',
+                borderColor: advancedOpen ? 'primary.main' : 'divider',
+                borderRadius: '8px !important',
+                '&:before': { display: 'none' },
+              }}
+            >
+              <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                <Box display="flex" alignItems="center" gap={1}>
+                  <TuneIcon fontSize="small" color={advancedOpen ? 'primary' : 'inherit'} />
+                  <Typography variant="subtitle2" fontWeight="700" color={advancedOpen ? 'primary' : 'text.primary'}>
+                    Advanced Search Options
+                  </Typography>
+                </Box>
+              </AccordionSummary>
+              <AccordionDetails sx={{ pt: 1 }}>
+                <Grid container spacing={2} alignItems="center">
+                  <Grid item xs={12} sm={4}>
+                    <TextField
+                      select
+                      label="Target Field"
+                      fullWidth
+                      value={fieldName}
+                      onChange={(e) => setFieldName(e.target.value)}
+                    >
+                      <MenuItem value="all">All Authorized Fields</MenuItem>
+                      <MenuItem value="disease">Disease / Condition Name</MenuItem>
+                      <MenuItem value="diagnosis">Clinical Diagnosis</MenuItem>
+                      <MenuItem value="allergies">Patient Allergies</MenuItem>
+                      <MenuItem value="name">Patient Name</MenuItem>
+                      <MenuItem value="blood_group">Blood Group</MenuItem>
+                    </TextField>
+                  </Grid>
+
+                  <Grid item xs={12} sm={4}>
+                    <TextField
+                      select
+                      label="Search Type (Exact / Substring)"
+                      fullWidth
+                      value={searchType}
+                      onChange={(e) => setSearchType(e.target.value)}
+                    >
+                      <MenuItem value="SMART">Exact + Substring</MenuItem>
+                      <MenuItem value="SUBSTRING">Substring</MenuItem>
+                      <MenuItem value="EXACT">Exact Match</MenuItem>
+                      <MenuItem value="MULTI_FIELD">Multi-Field Criteria</MenuItem>
+                    </TextField>
+                  </Grid>
+
+                  <Grid item xs={12} sm={4}>
+                    <TextField
+                      label="Blood Group Filter (Optional)"
+                      fullWidth
+                      value={bloodGroup}
+                      onChange={(e) => setBloodGroup(e.target.value)}
+                      placeholder="e.g. O+, A-, B+"
+                    />
+                  </Grid>
+
+                  <Grid item xs={12} display="flex" justifyContent="flex-end" gap={1} mt={1}>
+                    <Button variant="outlined" color="inherit" onClick={handleResetSearch}>
+                      Reset Filters
+                    </Button>
+                    <Button
+                      type="submit"
+                      variant="contained"
+                      disabled={loading}
+                      startIcon={loading ? <CircularProgress size={20} color="inherit" /> : <LockSearchIcon />}
+                    >
+                      {loading ? 'Searching...' : 'Search Records'}
+                    </Button>
+                  </Grid>
+                </Grid>
+              </AccordionDetails>
+            </Accordion>
           </Box>
 
           <Divider sx={{ my: 2 }} />
 
-          {/* Search Suggestions & History Tags */}
+          {/* Recent Searches */}
           <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
             <Typography variant="caption" color="text.secondary" fontWeight="700" display="flex" alignItems="center" gap={0.5}>
-              <HistoryIcon fontSize="small" /> Recent Search Queries:
+              <HistoryIcon fontSize="small" /> Recent Searches:
             </Typography>
             {searchHistory.map((item, idx) => (
               <Chip
                 key={idx}
-                label={`${item.field}: "${item.query}" (${item.type})`}
+                label={item.label || item.query}
                 size="small"
                 onClick={() => applyHistoryItem(item)}
                 clickable
                 variant="outlined"
                 color="primary"
+                sx={{ cursor: 'pointer' }}
               />
             ))}
           </Box>
         </CardContent>
       </Card>
 
-      {error && <Alert severity="error" sx={{ mb: 3 }}>{error}</Alert>}
+      {error && <Alert severity="error" sx={{ mb: 3 }} onClose={() => setError('')}>{error}</Alert>}
 
       {/* Results Section */}
       {results && (
         <Box>
-          {/* Telemetry Header Banner */}
-          <Paper variant="outlined" sx={{ p: 2, mb: 3, bgcolor: 'action.hover', borderColor: 'primary.light' }}>
+          {/* Results Summary Bar */}
+          <Paper variant="outlined" sx={{ p: 2, mb: 3, bgcolor: 'action.hover' }}>
             <Grid container spacing={2} alignItems="center">
-              <Grid item xs={12} sm={4}>
-                <Box display="flex" alignItems="center" gap={1}>
-                  <SpeedIcon color="success" />
-                  <Box>
-                    <Typography variant="caption" color="text.secondary" fontWeight="700">DB DECRYPTION COST</Typography>
-                    <Typography variant="subtitle2" fontWeight="700" color="success.main">
-                      {results.search_telemetry?.full_db_scanned ? 'FULL SCAN (WARNING)' : 'ZERO Full-DB Scans'}
-                    </Typography>
-                  </Box>
-                </Box>
-              </Grid>
-
-              <Grid item xs={12} sm={4}>
+              <Grid item xs={12} sm={6}>
                 <Box display="flex" alignItems="center" gap={1}>
                   <KeyIcon color="primary" />
                   <Box>
-                    <Typography variant="caption" color="text.secondary" fontWeight="700">DECRYPTED MATCHES</Typography>
+                    <Typography variant="caption" color="text.secondary" fontWeight="700">MATCHING RESULTS</Typography>
                     <Typography variant="subtitle2" fontWeight="700">
-                      {results.total_matching_medical_records} Records • {results.total_matching_patients} Patients
+                      {results.total_matching_medical_records} Medical Records • {results.total_matching_patients} Patients
                     </Typography>
                   </Box>
                 </Box>
               </Grid>
 
-              <Grid item xs={12} sm={4}>
-                <Box display="flex" alignItems="center" gap={1}>
+              <Grid item xs={12} sm={6}>
+                <Box display="flex" alignItems="center" gap={1} justifyContent={{ xs: 'flex-start', sm: 'flex-end' }}>
                   <ShieldIcon color="secondary" />
                   <Box>
-                    <Typography variant="caption" color="text.secondary" fontWeight="700">AUDITED PURPOSE</Typography>
+                    <Typography variant="caption" color="text.secondary" fontWeight="700">ACCESS CONTROL</Typography>
                     <Typography variant="subtitle2" fontWeight="700" color="secondary.main">
-                      {purpose}
+                      Role &amp; Patient Scoped
                     </Typography>
                   </Box>
                 </Box>
@@ -240,7 +332,9 @@ export const SecureSearchPage = () => {
 
           {/* Results List */}
           {results.medical_records?.length === 0 && results.patients?.length === 0 ? (
-            <Alert severity="warning">No encrypted records matched the specified HMAC token query.</Alert>
+            <Alert severity="warning">
+              No authorized records matched the HMAC token query &quot;{query}&quot;. Verify the spelling or access permissions.
+            </Alert>
           ) : (
             <Box display="flex" flexDirection="column" gap={3}>
               {/* Patient Matches */}
@@ -261,7 +355,17 @@ export const SecureSearchPage = () => {
                                   {pat.first_name} {pat.last_name}
                                 </Typography>
                               </Box>
-                              <Chip label={pat.blood_group || 'Unknown'} size="small" color="primary" variant="outlined" />
+                              <Box display="flex" gap={1} alignItems="center">
+                                {pat.relevance_score !== undefined && (
+                                  <Chip
+                                    label={`Relevance: ${pat.relevance_score.toFixed(1)}`}
+                                    size="small"
+                                    color={pat.relevance_score >= 2.0 ? 'success' : 'default'}
+                                    variant="outlined"
+                                  />
+                                )}
+                                <Chip label={pat.blood_group || 'Unknown'} size="small" color="primary" variant="outlined" />
+                              </Box>
                             </Box>
                             <Typography variant="caption" color="text.secondary" fontFamily="monospace" display="block" mb={1}>
                               Public ID: #{pat.public_id?.substring(0, 8)}
@@ -271,6 +375,9 @@ export const SecureSearchPage = () => {
                             </Typography>
                             <Typography variant="body2" color="text.secondary">
                               Phone: {pat.phone || 'N/A'}
+                            </Typography>
+                            <Typography variant="body2" color="text.secondary">
+                              Attending Doctor: {pat.assigned_doctor_name || 'Unassigned'}
                             </Typography>
                             <Typography variant="body2" color="text.secondary">
                               Insurance: {pat.insurance_provider || 'None'}
@@ -296,11 +403,26 @@ export const SecureSearchPage = () => {
               {/* Medical Record Matches */}
               {results.medical_records?.length > 0 && (
                 <Box>
-                  <Typography variant="h6" fontWeight="700" mb={2}>
-                    Decrypted Medical Records ({results.medical_records.length})
-                  </Typography>
+                  <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
+                    <Typography variant="h6" fontWeight="700">
+                      Medical Records ({results.medical_records.length})
+                    </Typography>
+                  </Box>
                   {results.medical_records.map((rec) => (
-                    <PrivacyAwareRecordView key={rec.public_id} record={rec} />
+                    <Box key={rec.public_id} mb={2}>
+                      {rec.relevance_score !== undefined && (
+                        <Box display="flex" justifyContent="flex-end" mb={-1} pr={1} position="relative" zIndex={1}>
+                          <Chip
+                            label={`Relevance Score: ${rec.relevance_score.toFixed(1)} ${rec.relevance_score >= 2.0 ? '(Exact Match)' : '(Substring Match)'}`}
+                            size="small"
+                            color={rec.relevance_score >= 2.0 ? 'success' : 'primary'}
+                            variant="filled"
+                            sx={{ fontWeight: 600 }}
+                          />
+                        </Box>
+                      )}
+                      <PrivacyAwareRecordView record={rec} />
+                    </Box>
                   ))}
                 </Box>
               )}

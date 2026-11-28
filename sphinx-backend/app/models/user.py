@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime
 import bcrypt
 from app.extensions import db
+from app.utils.timezone import utcnow_naive
 
 
 class User(db.Model):
@@ -17,19 +18,32 @@ class User(db.Model):
     role_id = db.Column(db.Integer, db.ForeignKey('roles.id'), nullable=False)
     is_active = db.Column(db.Boolean, default=True, nullable=False)
 
-    # Activity monitoring fields
+    # Activity monitoring fields & brute-force lockout
     failed_login_count = db.Column(db.Integer, default=0, nullable=False)
     last_login_at = db.Column(db.DateTime, nullable=True)
+    locked_until = db.Column(db.DateTime, nullable=True)
 
+    # Password reset fields (stores SHA-256 hash of token, never raw token)
     reset_token = db.Column(db.String(255), nullable=True)
     reset_token_expires = db.Column(db.DateTime, nullable=True)
 
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    # Patient profile link for self-registered patient accounts
+    patient_id = db.Column(db.Integer, db.ForeignKey('patients.id'), nullable=True)
+
+
+    created_at = db.Column(db.DateTime, default=utcnow_naive, nullable=False)
+    updated_at = db.Column(db.DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
 
     doctor_appointments = db.relationship('Appointment', backref='doctor', lazy='dynamic', foreign_keys='Appointment.doctor_id')
     doctor_records = db.relationship('MedicalRecord', backref='doctor', lazy='dynamic', foreign_keys='MedicalRecord.doctor_id')
     audit_logs = db.relationship('AuditLog', backref='user', lazy='dynamic')
+
+    def __init__(self, **kwargs):
+        if 'is_active' not in kwargs:
+            kwargs['is_active'] = True
+        if 'failed_login_count' not in kwargs:
+            kwargs['failed_login_count'] = 0
+        super().__init__(**kwargs)
 
     def set_password(self, password: str):
         """Hashes password using bcrypt with salt."""

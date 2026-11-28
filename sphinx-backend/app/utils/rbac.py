@@ -15,7 +15,11 @@ def roles_allowed(*allowed_roles):
         def wrapper(*args, **kwargs):
             verify_jwt_in_request()
             user_id = get_jwt_identity()
-            user = User.query.get(user_id)
+            from app.extensions import db
+            try:
+                user = db.session.get(User, int(user_id)) if user_id and str(user_id).isdigit() else db.session.get(User, user_id)
+            except Exception:
+                user = User.query.filter_by(id=user_id).first()
 
             if not user or not user.is_active:
                 raise UnauthorizedException("User account is inactive or invalid.")

@@ -3,7 +3,7 @@ from datetime import timedelta
 from dotenv import load_dotenv
 
 basedir = os.path.abspath(os.path.dirname(__file__))
-load_dotenv(os.path.join(basedir, '.env'))
+load_dotenv(os.path.join(basedir, '.env'), override=True)
 
 
 class Config:
@@ -24,6 +24,19 @@ class Config:
     BOOTSTRAP_ADMIN_EMAIL = os.environ.get('BOOTSTRAP_ADMIN_EMAIL', 'admin@sphinxhealth.com')
     BOOTSTRAP_ADMIN_PASSWORD = os.environ.get('BOOTSTRAP_ADMIN_PASSWORD', 'AdminSecurePass123!')
 
+    # SMTP / Transactional Email settings
+    SMTP_HOST = os.environ.get('SMTP_HOST')
+    SMTP_PORT = int(os.environ.get('SMTP_PORT', 587))
+    SMTP_USER = os.environ.get('SMTP_USER')
+    SMTP_PASSWORD = os.environ.get('SMTP_PASSWORD')
+    SMTP_USE_TLS = os.environ.get('SMTP_USE_TLS', 'true').lower() in ('true', '1', 'yes')
+    SMTP_USE_SSL = os.environ.get('SMTP_USE_SSL', 'false').lower() in ('true', '1', 'yes')
+    MAIL_FROM = os.environ.get('MAIL_FROM', 'noreply@sphinxhealth.com')
+    FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+    MAIL_BACKEND = os.environ.get('MAIL_BACKEND')
+    EMAIL_DEV_FALLBACK = os.environ.get('EMAIL_DEV_FALLBACK', 'true').lower() in ('true', '1', 'yes')
+    SMTP_TIMEOUT = int(os.environ.get('SMTP_TIMEOUT', 25))
+
 
 class DevelopmentConfig(Config):
     """Development Configuration"""
@@ -35,10 +48,19 @@ class TestingConfig(Config):
     """Testing Configuration"""
     TESTING = True
     DEBUG = True
-    SQLALCHEMY_DATABASE_URI = os.environ.get('TEST_DATABASE_URL', 'mysql+pymysql://root:root@localhost:3306/sphinx_test')
+    _test_db = os.environ.get('TEST_DATABASE_URL', 'mysql+pymysql://root:root@localhost:3306/sphinx_test')
+    SQLALCHEMY_DATABASE_URI = _test_db
     # Use deterministic 32-byte test keys for tests if env is not set
     SPHINX_AES_SECRET_KEY = os.environ.get('SPHINX_AES_SECRET_KEY', 'MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI=')
     SPHINX_HMAC_SECRET_KEY = os.environ.get('SPHINX_HMAC_SECRET_KEY', 'MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI=')
+    # Set READ COMMITTED for MySQL; omit for SQLite
+    if not _test_db.startswith('sqlite'):
+        SQLALCHEMY_ENGINE_OPTIONS = {
+            'isolation_level': 'READ COMMITTED'
+        }
+    # In automated test suite, default to local spool unless overridden by test
+    SMTP_HOST = None
+    MAIL_BACKEND = 'file'
 
 
 class ProductionConfig(Config):

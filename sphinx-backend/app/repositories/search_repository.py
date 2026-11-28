@@ -83,12 +83,12 @@ class SearchRepository:
             # Query records having at least required_count matching n-gram tokens
             results = db.session.query(
                 SearchIndex.record_id,
-                func.count(SearchIndex.id).label('match_cnt')
+                func.count(func.distinct(SearchIndex.token_hash)).label('match_cnt')
             ).filter(
                 SearchIndex.field_name == field_name,
                 SearchIndex.token_hash.in_(tokens),
                 SearchIndex.record_id.isnot(None)
-            ).group_by(SearchIndex.record_id).having(func.count(SearchIndex.id) >= required_count).all()
+            ).group_by(SearchIndex.record_id).having(func.count(func.distinct(SearchIndex.token_hash)) >= required_count).all()
 
             rec_ids = {row.record_id for row in results}
             all_matching_record_ids.update(rec_ids)
@@ -116,12 +116,12 @@ class SearchRepository:
 
             results = db.session.query(
                 SearchIndex.patient_id,
-                func.count(SearchIndex.id).label('match_cnt')
+                func.count(func.distinct(SearchIndex.token_hash)).label('match_cnt')
             ).filter(
                 SearchIndex.field_name == field_name,
                 SearchIndex.token_hash.in_(tokens),
                 SearchIndex.patient_id.isnot(None)
-            ).group_by(SearchIndex.patient_id).having(func.count(SearchIndex.id) >= required_count).all()
+            ).group_by(SearchIndex.patient_id).having(func.count(func.distinct(SearchIndex.token_hash)) >= required_count).all()
 
             patient_ids = {row.patient_id for row in results}
             all_matching_patient_ids.update(patient_ids)
@@ -148,3 +148,57 @@ class SearchRepository:
         if not matching_sets:
             return set()
         return set.union(*matching_sets)
+
+    @staticmethod
+    def get_token_relevance_scores(token_field_pairs: List[Tuple[str, str]], is_exact: bool = True) -> Dict[int, float]:
+        """
+        Calculates relevance weight for matched records without full-table scan.
+        Exact token matches receive higher weight (2.0x) than partial n-grams (1.0x).
+        """
+        if not token_field_pairs:
+            return {}
+        multiplier = 2.0 if is_exact else 1.0
+        scores: Dict[int, float] = {}
+        field_tokens = {}
+        for token_hash, field_name in token_field_pairs:
+            field_tokens.setdefault(field_name, []).append(token_hash)
+
+        for field_name, tokens in field_tokens.items():
+            rows = db.session.query(
+                SearchIndex.record_id,
+                func.count(SearchIndex.id)
+            ).filter(
+                SearchIndex.field_name == field_name,
+                SearchIndex.token_hash.in_(tokens),
+                SearchIndex.record_id.isnot(None)
+            ).group_by(SearchIndex.record_id).all()
+            for rec_id, cnt in rows:
+                scores[rec_id] = scores.get(rec_id, 0.0) + (float(cnt) * multiplier)
+        return scores
+
+    @staticmethod
+    def get_patient_relevance_scores(token_field_pairs: List[Tuple[str, str]], is_exact: bool = True) -> Dict[int, float]:
+        """
+        Calculates relevance weight for matched patient demographics without full-table scan.
+        Exact token matches receive higher weight (2.0x) than partial n-grams (1.0x).
+        """
+        if not token_field_pairs:
+            return {}
+        multiplier = 2.0 if is_exact else 1.0
+        scores: Dict[int, float] = {}
+        field_tokens = {}
+        for token_hash, field_name in token_field_pairs:
+            field_tokens.setdefault(field_name, []).append(token_hash)
+
+        for field_name, tokens in field_tokens.items():
+            rows = db.session.query(
+                SearchIndex.patient_id,
+                func.count(SearchIndex.id)
+            ).filter(
+                SearchIndex.field_name == field_name,
+                SearchIndex.token_hash.in_(tokens),
+                SearchIndex.patient_id.isnot(None)
+            ).group_by(SearchIndex.patient_id).all()
+            for pat_id, cnt in rows:
+                scores[pat_id] = scores.get(pat_id, 0.0) + (float(cnt) * multiplier)
+        return scores

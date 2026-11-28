@@ -9,32 +9,13 @@ const api = axios.create({
   },
 });
 
-// Request Interceptor: Attach JWT Bearer and X-Access-Purpose header
+// Request Interceptor: Attach JWT Bearer token
 api.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('sphinx_access_token');
     if (token) {
       config.headers['Authorization'] = `Bearer ${token}`;
     }
-
-    const userStr = localStorage.getItem('sphinx_user');
-    let defaultPurpose = 'TREATMENT';
-    if (userStr) {
-      try {
-        const u = JSON.parse(userStr);
-        if (u.role === 'ADMIN' || u.role === 'RECEPTIONIST') {
-          defaultPurpose = 'ADMINISTRATIVE';
-        } else if (u.role === 'INSURANCE_OFFICER') {
-          defaultPurpose = 'BILLING';
-        }
-      } catch (e) {}
-    }
-
-    const purpose = localStorage.getItem('sphinx_access_purpose') || defaultPurpose;
-    if (purpose) {
-      config.headers['X-Access-Purpose'] = purpose;
-    }
-
     return config;
   },
   (error) => Promise.reject(error)
