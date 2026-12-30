@@ -17,7 +17,12 @@ def create_app(config_name: str = 'development') -> Flask:
     db.init_app(app)
     ma.init_app(app)
     jwt.init_app(app)
-    cors.init_app(app, resources={r"/api/*": {"origins": "*"}})
+    raw_origins = app.config.get(
+        'CORS_ORIGINS',
+        'https://sphinx-two.vercel.app,http://localhost:3000,http://127.0.0.1:3000'
+    )
+    allowed_origins = [o.strip() for o in raw_origins.split(',') if o.strip()]
+    cors.init_app(app, resources={r"/api/*": {"origins": allowed_origins}})
 
     # Token invalidation / revocation loader for deactivated accounts
     @jwt.token_in_blocklist_loader

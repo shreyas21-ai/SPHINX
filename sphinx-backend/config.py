@@ -33,15 +33,40 @@ class Config:
     SMTP_USE_SSL = os.environ.get('SMTP_USE_SSL', 'false').lower() in ('true', '1', 'yes')
     MAIL_FROM = os.environ.get('MAIL_FROM', 'noreply@sphinxhealth.com')
     FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+    CORS_ORIGINS = os.environ.get(
+        'CORS_ORIGINS',
+        'https://sphinx-two.vercel.app,http://localhost:3000,http://127.0.0.1:3000'
+    )
     MAIL_BACKEND = os.environ.get('MAIL_BACKEND')
     EMAIL_DEV_FALLBACK = os.environ.get('EMAIL_DEV_FALLBACK', 'true').lower() in ('true', '1', 'yes')
     SMTP_TIMEOUT = int(os.environ.get('SMTP_TIMEOUT', 25))
+
+
+def _build_mysql_engine_options(require_ca_env_only: bool = False) -> dict:
+    """Builds SQLAlchemy engine options with pool resilience and verified TLS."""
+    options: dict = {
+        'pool_pre_ping': True,
+        'pool_recycle': 280,
+    }
+    env_ca = os.environ.get('DB_SSL_CA')
+    default_ca = '/etc/ssl/certs/ca-certificates.crt'
+    ca_path = env_ca or (default_ca if not require_ca_env_only and os.path.exists(default_ca) else None)
+    if ca_path:
+        options['connect_args'] = {
+            'ssl': {
+                'ca': ca_path,
+                'check_hostname': True,
+            }
+        }
+    return options
 
 
 class DevelopmentConfig(Config):
     """Development Configuration"""
     DEBUG = True
     SQLALCHEMY_DATABASE_URI = os.environ.get('DATABASE_URL', 'mysql+pymysql://root:root@localhost:3306/sphinx')
+    if os.environ.get('DB_SSL_CA'):
+        SQLALCHEMY_ENGINE_OPTIONS = _build_mysql_engine_options(require_ca_env_only=True)
 
 
 class TestingConfig(Config):
@@ -67,6 +92,7 @@ class ProductionConfig(Config):
     """Production Configuration"""
     DEBUG = False
     SQLALCHEMY_DATABASE_URI = os.environ.get('DATABASE_URL')
+    SQLALCHEMY_ENGINE_OPTIONS = _build_mysql_engine_options(require_ca_env_only=False)
 
 
 config_by_name = {
