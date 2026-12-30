@@ -1,4 +1,4 @@
-from typing import List, Set, Tuple, Optional
+from typing import List, Set, Tuple, Optional, Dict
 import math
 from sqlalchemy import func
 from app.extensions import db
