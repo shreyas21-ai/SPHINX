@@ -184,8 +184,9 @@ def test_emergency_break_glass_scoped_clinical_access_and_audit(client, doctor_t
     alerts = alerts_res.get_json()['data']['alerts']
     emg_alerts = [a for a in alerts if a.get('alert_type') == 'EMERGENCY_BREAK_GLASS']
     assert len(emg_alerts) >= 1
-    assert emg_alerts[0]['severity'] == 'HIGH'
-    assert emg_alerts[0]['patient_public_id'] == p_target.public_id
+    target_alerts = [a for a in emg_alerts if a.get('patient_public_id') == p_target.public_id]
+    assert len(target_alerts) >= 1
+    assert target_alerts[0]['severity'] == 'HIGH'
 
 
 def test_emergency_break_glass_automatic_expiry(client, doctor_token, doctor_user, admin_user):

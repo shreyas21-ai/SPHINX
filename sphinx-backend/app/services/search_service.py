@@ -171,6 +171,7 @@ class SearchService:
                     total_record_scores[r.id] = total_record_scores.get(r.id, 0.0) + 1.5
 
         # Enforce Doctor patient authorization scope (assigned/authorized + active emergency break-glass grants)
+        authorized_patient_ids: Set[int] = set()
         emergency_patient_ids: Set[int] = set()
         if role_name == Role.DOCTOR and user_id:
             authorized_patient_ids = PatientRepository.get_authorized_patient_ids_for_doctor(user_id)
@@ -189,7 +190,7 @@ class SearchService:
         decrypted_results = []
         for rec in matching_records:
             is_emg = rec.patient_id in emergency_patient_ids and (
-                role_name == Role.DOCTOR and rec.patient_id not in PatientRepository.get_authorized_patient_ids_for_doctor(user_id)
+                role_name == Role.DOCTOR and rec.patient_id not in authorized_patient_ids
                 if user_id else False
             )
             fmt = MedicalRecordService.decrypt_and_format_record(rec, role_name, emergency_mode=is_emg)
@@ -203,7 +204,7 @@ class SearchService:
         decrypted_patients = []
         for pat in matching_patients:
             is_emg = pat.id in emergency_patient_ids and (
-                role_name == Role.DOCTOR and pat.id not in PatientRepository.get_authorized_patient_ids_for_doctor(user_id)
+                role_name == Role.DOCTOR and pat.id not in authorized_patient_ids
                 if user_id else False
             )
             fmt_pat = PatientService.decrypt_and_format_patient(pat, role_name, emergency_mode=is_emg)
